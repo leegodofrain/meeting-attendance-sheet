@@ -1,0 +1,6 @@
+{
+  "name": "會簽通 — 會議手寫簽到系統",
+  "description": "專為會議與活動打造的數位手寫簽到系統，支援事前匯入會議資訊與名單、右側即時手寫簽名報到、出席率統計，以及匯出含手寫簽名之 PDF 簽到冊與 Excel 歸檔清單。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
