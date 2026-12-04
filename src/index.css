@@ -27,6 +27,12 @@
   -webkit-user-select: none;
 }
 
+.secure-doc-surface {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
 @media print {
   @page {
     size: A4 portrait;

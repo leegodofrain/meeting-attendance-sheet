@@ -4,6 +4,7 @@ import {
   type AttendanceStats,
   type Attendee,
   type MeetingInfo,
+  type MeetingRecord,
   type UnitAttendanceStat,
 } from '../types/meeting';
 
@@ -366,4 +367,156 @@ export function exportAttendanceExcel(
   const datePart = meeting.date ? `_${meeting.date}` : '';
   const filename = `${sanitizeFilename(meeting.title)}${datePart}_報到清單.xlsx`;
   XLSX.writeFile(wb, filename);
+}
+
+/**
+ * Exports a system-wide summary Excel workbook of all meetings recorded in the system
+ * (for Admin Dashboard reporting and annual usage tracking).
+ */
+export function exportAllMeetingsSummaryExcel(meetings: MeetingRecord[]): void {
+  const wb = XLSX.utils.book_new();
+  const nowStr = new Date().toLocaleString('zh-TW', { hour12: false });
+
+  let totalExpected = 0;
+  let totalAttended = 0;
+  let totalLeave = 0;
+  let totalAbsent = 0;
+  let activeCount = 0;
+  let archivedCount = 0;
+  let totalDocs = 0;
+
+  const organizerMap = new Map<
+    string,
+    { meetings: number; expected: number; attended: number }
+  >();
+
+  const header = [
+    '序號',
+    '狀態',
+    '會議日期',
+    '會議時間',
+    '會議名稱',
+    '主辦單位',
+    '主持人',
+    '會議地點',
+    '應到人數',
+    '實到人數',
+    '請假人數',
+    '未到人數',
+    '出席率',
+    '文件份數',
+    '建立時間',
+    '最後異動時間',
+    '會議代碼',
+  ];
+
+  const rows = meetings.map((m, idx) => {
+    const st = computeAttendanceStats(m.attendees);
+    const isArchived = m.status === 'archived';
+    if (isArchived) archivedCount += 1;
+    else activeCount += 1;
+
+    totalExpected += st.expected;
+    totalAttended += st.attended;
+    totalLeave += st.leave;
+    totalAbsent += st.absent;
+    const docCount = m.documents?.length ?? 0;
+    totalDocs += docCount;
+
+    const orgKey = m.info.organizer.trim() || '未填寫主辦單位';
+    const orgStat = organizerMap.get(orgKey) ?? { meetings: 0, expected: 0, attended: 0 };
+    orgStat.meetings += 1;
+    orgStat.expected += st.expected;
+    orgStat.attended += st.attended;
+    organizerMap.set(orgKey, orgStat);
+
+    return [
+      idx + 1,
+      isArchived ? '已封存' : '進行中／啟用',
+      m.info.date || '',
+      m.info.time || '',
+      m.info.title || '未命名會議',
+      m.info.organizer || '',
+      m.info.host || '',
+      m.info.location || '',
+      st.expected,
+      st.attended,
+      st.leave,
+      st.absent,
+      `${st.rate.toFixed(1)}%`,
+      docCount,
+      m.createdAt || '',
+      m.updatedAt || '',
+      m.id,
+    ];
+  });
+
+  const wsList = XLSX.utils.aoa_to_sheet([header, ...rows]);
+  wsList['!cols'] = [
+    { wch: 7 },
+    { wch: 14 },
+    { wch: 13 },
+    { wch: 16 },
+    { wch: 36 },
+    { wch: 22 },
+    { wch: 16 },
+    { wch: 22 },
+    { wch: 10 },
+    { wch: 10 },
+    { wch: 10 },
+    { wch: 10 },
+    { wch: 10 },
+    { wch: 10 },
+    { wch: 20 },
+    { wch: 20 },
+    { wch: 24 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsList, '全系統會議紀錄');
+
+  const overallRate =
+    totalExpected > 0 ? Math.round((totalAttended / totalExpected) * 1000) / 10 : 0;
+
+  const organizerRows = Array.from(organizerMap.entries())
+    .sort((a, b) => b[1].meetings - a[1].meetings || a[0].localeCompare(b[0], 'zh-Hant'))
+    .map(([org, data]) => {
+      const rate =
+        data.expected > 0 ? Math.round((data.attended / data.expected) * 1000) / 10 : 0;
+      return [org, data.meetings, data.expected, data.attended, `${rate.toFixed(1)}%`];
+    });
+
+  const summaryRows: Array<Array<string | number>> = [
+    ['會簽通 — 全系統使用統計總覽'],
+    ['匯出時間', nowStr],
+    [],
+    ['項目', '統計數值'],
+    ['累計總會議場次', meetings.length],
+    ['啟用／進行中場次', activeCount],
+    ['已封存歷史場次', archivedCount],
+    ['累計總應到人次', totalExpected],
+    ['累計總實到人次', totalAttended],
+    ['累計請假人次', totalLeave],
+    ['累計未到人次', totalAbsent],
+    ['全系統平均出席率', `${overallRate.toFixed(1)}%`],
+    ['累計上傳會議文件數', totalDocs],
+    [],
+    ['各主辦單位使用統計'],
+    ['主辦單位', '會議場次', '累計應到', '累計實到', '平均出席率'],
+    ...organizerRows,
+  ];
+
+  const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
+  wsSummary['!cols'] = [
+    { wch: 26 },
+    { wch: 22 },
+    { wch: 12 },
+    { wch: 12 },
+    { wch: 14 },
+  ];
+  XLSX.utils.book_append_sheet(wb, wsSummary, '使用統計摘要');
+
+  const today = new Date();
+  const dateTag = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(
+    today.getDate()
+  ).padStart(2, '0')}`;
+  XLSX.writeFile(wb, `會簽通_全系統會議紀錄總表_${dateTag}.xlsx`);
 }

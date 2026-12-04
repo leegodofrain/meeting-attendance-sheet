@@ -3,6 +3,9 @@ import {
   ArrowRight,
   CalendarOff,
   Check,
+  Clock,
+  FileText,
+  Lock,
   PenLine,
   RotateCcw,
   Search,
@@ -15,20 +18,30 @@ import {
   type AttendanceStats,
   type Attendee,
   type CheckInFilter,
+  type MeetingDocAccessPolicy,
+  type MeetingDocument,
   type MeetingInfo,
 } from '../types/meeting';
+import {
+  formatLocalDateTimeLabel,
+  parseLocalDateTimeMs,
+  toLocalDateTimeInput,
+} from '../utils/docStorage';
 import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface CheckInViewProps {
   meeting: MeetingInfo;
   attendees: Attendee[];
+  documents: MeetingDocument[];
+  docAccess: MeetingDocAccessPolicy;
   stats: AttendanceStats;
   onCompleteCheckIn: (attendeeId: string, signatureDataUrl: string) => void;
   onMarkStatus: (attendeeId: string, status: 'leave' | 'absent', note?: string) => void;
   onUpdateStatusNote: (attendeeId: string, note: string) => void;
   onCancelCheckIn: (attendeeId: string) => void;
   onAddWalkIn: (name: string, unit: string, title?: string) => string;
+  onUpdateDocAccess: (policy: MeetingDocAccessPolicy) => void;
   onNavigateToSetup: () => void;
 }
 
@@ -42,12 +55,15 @@ type PendingConfirm =
 export function CheckInView({
   meeting,
   attendees,
+  documents,
+  docAccess,
   stats,
   onCompleteCheckIn,
   onMarkStatus,
   onUpdateStatusNote,
   onCancelCheckIn,
   onAddWalkIn,
+  onUpdateDocAccess,
   onNavigateToSetup,
 }: CheckInViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -265,6 +281,81 @@ export function CheckInView({
             </p>
           </div>
         </div>
+
+        {/* Live Meeting Documents Quick Access Strip */}
+        {documents.length > 0 && (() => {
+          const endMs = parseLocalDateTimeMs(docAccess.accessEnd);
+          const isExpired = endMs !== null && Date.now() > endMs;
+          const isActive = docAccess.enabled && !isExpired;
+          const endLabel = formatLocalDateTimeLabel(docAccess.accessEnd);
+
+          const extend30Min = () => {
+            const base = endMs && endMs > Date.now() ? new Date(endMs) : new Date();
+            base.setMinutes(base.getMinutes() + 30);
+            onUpdateDocAccess({
+              ...docAccess,
+              enabled: true,
+              accessEnd: toLocalDateTimeInput(base),
+            });
+          };
+
+          return (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/70 px-5 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-slate-700">
+                <FileText className="h-3.5 w-3.5 text-[#1e3a5f]" aria-hidden="true" />
+                <span className="font-semibold">會議文件：{documents.length} 份 PDF</span>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                    isActive
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {isActive ? (
+                    <>
+                      <Clock className="h-3 w-3" aria-hidden="true" />
+                      開放閱讀至 {endLabel ?? '手動關閉'}
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="h-3 w-3" aria-hidden="true" />
+                      {!docAccess.enabled ? '已手動關閉存取' : '已逾時鎖定'}
+                    </>
+                  )}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {isActive ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={extend30Min}
+                      className="min-h-[30px] rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                    >
+                      延長 30 分鐘
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateDocAccess({ ...docAccess, enabled: false })}
+                      className="min-h-[30px] rounded-md border border-red-200 bg-white px-2.5 py-1 text-[11px] font-medium text-red-700 hover:bg-red-50 whitespace-nowrap"
+                    >
+                      立即關閉文件存取
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={extend30Min}
+                    className="min-h-[30px] rounded-md bg-[#1e3a5f] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#152a46] whitespace-nowrap"
+                  >
+                    重新開放（+30 分鐘）
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
       </section>
 
       {/* Main 2-Column Live Check-in Split */}

@@ -1,23 +1,45 @@
 import { useRef, useState } from 'react';
 import {
+  Clock,
   Download,
+  Eye,
   FileSpreadsheet,
+  FileText,
+  Lock,
   Plus,
+  RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Trash2,
   Upload,
 } from 'lucide-react';
-import { getAttendeeStatus, type Attendee, type MeetingInfo } from '../types/meeting';
+import {
+  getAttendeeStatus,
+  type Attendee,
+  type MeetingDocAccessPolicy,
+  type MeetingDocument,
+  type MeetingInfo,
+} from '../types/meeting';
 import {
   downloadImportTemplate,
   parseBulkText,
   parseImportFile,
 } from '../utils/excelUtils';
+import {
+  deriveDefaultDocAccessEnd,
+  formatFileSize,
+  formatLocalDateTimeLabel,
+  MAX_PDF_SIZE_BYTES,
+  parseLocalDateTimeMs,
+  toLocalDateTimeInput,
+} from '../utils/docStorage';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface SetupViewProps {
   meeting: MeetingInfo;
   attendees: Attendee[];
+  documents: MeetingDocument[];
+  docAccess: MeetingDocAccessPolicy;
   onUpdateMeeting: (meeting: MeetingInfo) => void;
   onImportRoster: (
     rows: Array<{ name: string; unit: string; title?: string }>,
@@ -27,6 +49,10 @@ interface SetupViewProps {
   onAddAttendee: (name: string, unit: string, title?: string) => void;
   onUpdateAttendee: (id: string, patch: Partial<Pick<Attendee, 'name' | 'unit' | 'title'>>) => void;
   onDeleteAttendee: (id: string) => void;
+  onUploadDocument: (file: File) => Promise<void>;
+  onDeleteDocument: (docId: string) => void;
+  onUpdateDocAccess: (policy: MeetingDocAccessPolicy) => void;
+  onPreviewDocument: (doc: MeetingDocument) => void;
   onClearAllSignatures: () => void;
   onResetSampleData: () => void;
   onNotify: (message: string, type?: 'success' | 'error') => void;
@@ -35,18 +61,27 @@ interface SetupViewProps {
 export function SetupView({
   meeting,
   attendees,
+  documents,
+  docAccess,
   onUpdateMeeting,
   onImportRoster,
   onAddAttendee,
   onUpdateAttendee,
   onDeleteAttendee,
+  onUploadDocument,
+  onDeleteDocument,
+  onUpdateDocAccess,
+  onPreviewDocument,
   onClearAllSignatures,
   onResetSampleData,
   onNotify,
 }: SetupViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pdfInputRef = useRef<HTMLInputElement>(null);
   const [importMode, setImportMode] = useState<'replace' | 'append'>('replace');
   const [isDragging, setIsDragging] = useState(false);
+  const [isDraggingPdf, setIsDraggingPdf] = useState(false);
+  const [isUploadingPdf, setIsUploadingPdf] = useState(false);
 
   // Bulk paste text area
   const [showBulkPaste, setShowBulkPaste] = useState(false);
@@ -135,6 +170,64 @@ export function SetupView({
     });
     setEditingId(null);
   };
+
+  const handlePdfUploadFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+
+    setIsUploadingPdf(true);
+    try {
+      for (const file of files) {
+        const isPdf =
+          file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+        if (!isPdf) {
+          onNotify(`「${file.name}」不是 PDF 檔案，目前僅支援上傳 .pdf 文件`, 'error');
+          continue;
+        }
+        if (file.size > MAX_PDF_SIZE_BYTES) {
+          onNotify(
+            `「${file.name}」超過 15 MB 上限（目前 ${formatFileSize(file.size)}），請壓縮後再上傳`,
+            'error'
+          );
+          continue;
+        }
+        await onUploadDocument(file);
+      }
+    } finally {
+      setIsUploadingPdf(false);
+      if (pdfInputRef.current) {
+        pdfInputRef.current.value = '';
+      }
+    }
+  };
+
+  const applyQuickAccessPreset = (preset: 'meeting_end' | 'plus_30m' | 'plus_2h' | 'today_end') => {
+    if (preset === 'meeting_end') {
+      onUpdateDocAccess({
+        ...docAccess,
+        enabled: true,
+        accessEnd: deriveDefaultDocAccessEnd(meeting),
+      });
+      return;
+    }
+    const now = new Date();
+    if (preset === 'plus_30m') {
+      now.setMinutes(now.getMinutes() + 30);
+    } else if (preset === 'plus_2h') {
+      now.setHours(now.getHours() + 2);
+    } else {
+      now.setHours(23, 59, 0, 0);
+    }
+    onUpdateDocAccess({
+      ...docAccess,
+      enabled: true,
+      accessEnd: toLocalDateTimeInput(now),
+    });
+  };
+
+  const accessEndMs = parseLocalDateTimeMs(docAccess.accessEnd);
+  const isDocExpired = accessEndMs !== null && Date.now() > accessEndMs;
+  const accessEndLabel = formatLocalDateTimeLabel(docAccess.accessEnd);
 
   return (
     <div className="space-y-6">
@@ -266,7 +359,240 @@ export function SetupView({
         </div>
       </section>
 
-      {/* Section 2: Import Roster & Manage Attendees */}
+      {/* Section 2: Meeting PDF Documents & Anti-Download Access Policy */}
+      <section className="rounded-xl border border-slate-200 bg-white p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">
+              會議文件管理（手機掃碼防下載線上閱讀）
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              會前上傳 PDF 簡報或議程；與會者以手機掃描會議 QR Code 完成手寫簽到後，即可於會議中線上閱讀（純畫布渲染、無法下載與列印、到期自動收回存取權）。
+            </p>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+              !docAccess.enabled
+                ? 'bg-slate-100 text-slate-600'
+                : isDocExpired
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'bg-emerald-100 text-emerald-800'
+            }`}
+          >
+            <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+            {!docAccess.enabled
+              ? '目前關閉存取'
+              : isDocExpired
+                ? '已超過期限（自動鎖定）'
+                : accessEndLabel
+                  ? `開放閱讀至 ${accessEndLabel}`
+                  : '開放閱讀中'}
+          </span>
+        </div>
+
+        {/* Access Policy & Expiration Controls */}
+        <div className="mt-5 grid grid-cols-1 gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 lg:grid-cols-12">
+          <div className="space-y-3 lg:col-span-5">
+            <label className="flex cursor-pointer items-start gap-2.5 text-xs">
+              <input
+                type="checkbox"
+                checked={docAccess.enabled}
+                onChange={(e) => onUpdateDocAccess({ ...docAccess, enabled: e.target.checked })}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#1e3a5f] focus:ring-[#1e3a5f]"
+              />
+              <span>
+                <span className="font-semibold text-slate-900">開放與會者簽到後線上閱讀</span>
+                <span className="mt-0.5 block text-[11px] text-slate-500">
+                  取消勾選可隨時立即撤銷所有手機端的文件閱讀權限。
+                </span>
+              </span>
+            </label>
+
+            <label className="flex cursor-pointer items-start gap-2.5 text-xs">
+              <input
+                type="checkbox"
+                checked={docAccess.watermarkEnabled}
+                onChange={(e) =>
+                  onUpdateDocAccess({ ...docAccess, watermarkEnabled: e.target.checked })
+                }
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#1e3a5f] focus:ring-[#1e3a5f]"
+              />
+              <span>
+                <span className="inline-flex items-center gap-1 font-semibold text-slate-900">
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#1e3a5f]" aria-hidden="true" />
+                  啟用個人防外流浮水印
+                </span>
+                <span className="mt-0.5 block text-[11px] text-slate-500">
+                  自動於每頁畫布疊加半透明「閱讀者姓名、單位與時間」浮水印。
+                </span>
+              </span>
+            </label>
+          </div>
+
+          <div className="space-y-2.5 lg:col-span-7">
+            <label
+              htmlFor="doc-access-end"
+              className="flex items-center gap-1.5 text-xs font-semibold text-slate-800"
+            >
+              <Clock className="h-3.5 w-3.5 text-[#1e3a5f]" aria-hidden="true" />
+              文件存取截止時間（會議結束後自動收回存取權，可自訂）
+            </label>
+            <input
+              id="doc-access-end"
+              type="datetime-local"
+              value={docAccess.accessEnd ?? ''}
+              onChange={(e) => onUpdateDocAccess({ ...docAccess, accessEnd: e.target.value })}
+              className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-[#1e3a5f] focus:outline-none sm:max-w-xs"
+            />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => applyQuickAccessPreset('meeting_end')}
+                className="min-h-[30px] rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+              >
+                套用會議結束時間
+              </button>
+              <button
+                type="button"
+                onClick={() => applyQuickAccessPreset('plus_30m')}
+                className="min-h-[30px] rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+              >
+                自現在起 +30 分鐘
+              </button>
+              <button
+                type="button"
+                onClick={() => applyQuickAccessPreset('plus_2h')}
+                className="min-h-[30px] rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+              >
+                自現在起 +2 小時
+              </button>
+              <button
+                type="button"
+                onClick={() => applyQuickAccessPreset('today_end')}
+                className="min-h-[30px] rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+              >
+                今日 23:59
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* PDF Upload Dropzone */}
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDraggingPdf(true);
+          }}
+          onDragLeave={() => setIsDraggingPdf(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDraggingPdf(false);
+            if (e.dataTransfer.files?.length) {
+              void handlePdfUploadFiles(e.dataTransfer.files);
+            }
+          }}
+          className={`mt-4 flex flex-col items-center justify-between gap-4 rounded-xl border border-dashed px-5 py-4 transition-colors sm:flex-row ${
+            isDraggingPdf
+              ? 'border-[#1e3a5f] bg-[#1e3a5f]/[0.04]'
+              : 'border-slate-300 bg-slate-50/50'
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-[#1e3a5f]">
+              <FileText className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <p className="text-sm font-medium text-slate-900">
+                拖曳 PDF 會議文件至此，或點擊選擇上傳（支援多檔）
+              </p>
+              <p className="mt-0.5 text-xs text-slate-500">
+                僅限 `.pdf` 格式，單檔上限 15 MB；與會者僅能於期限內在手機線上閱讀，無法下載原檔。
+              </p>
+            </div>
+          </div>
+
+          <div className="shrink-0">
+            <input
+              ref={pdfInputRef}
+              type="file"
+              accept=".pdf,application/pdf"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files?.length) {
+                  void handlePdfUploadFiles(e.target.files);
+                }
+              }}
+            />
+            <button
+              type="button"
+              disabled={isUploadingPdf}
+              onClick={() => pdfInputRef.current?.click()}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#1e3a5f] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#152a46] disabled:opacity-60 whitespace-nowrap"
+            >
+              {isUploadingPdf ? (
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {isUploadingPdf ? '上傳處理中…' : '選擇 PDF 上傳'}
+            </button>
+          </div>
+        </div>
+
+        {/* Uploaded PDF List */}
+        {documents.length > 0 ? (
+          <div className="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200">
+            {documents.map((doc) => (
+              <div
+                key={doc.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-700">
+                    <FileText className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-slate-900">{doc.title}</p>
+                    <p className="mt-0.5 truncate text-xs text-slate-500 tabular-nums">
+                      {doc.fileName}
+                      {doc.fileSize > 0 ? ` · ${formatFileSize(doc.fileSize)}` : ''}
+                      {doc.pageCount ? ` · ${doc.pageCount} 頁` : ''}
+                      {doc.uploadedAt ? ` · 上傳於 ${doc.uploadedAt}` : ''}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onPreviewDocument(doc)}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    預覽
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteDocument(doc.id)}
+                    aria-label={`刪除文件 ${doc.title}`}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:border-red-200 hover:bg-red-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    刪除
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-4 text-center text-xs text-slate-400">
+            此場會議尚未上傳任何 PDF 文件。
+          </p>
+        )}
+      </section>
+
+      {/* Section 3: Import Roster & Manage Attendees */}
       <section className="rounded-xl border border-slate-200 bg-white p-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
           <div>

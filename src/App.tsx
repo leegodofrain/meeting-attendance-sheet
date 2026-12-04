@@ -5,6 +5,8 @@ import type {
   AttendanceStatus,
   Attendee,
   CloudSyncConfig,
+  MeetingDocAccessPolicy,
+  MeetingDocument,
   MeetingInfo,
   MeetingRecord,
   WorkspaceTab,
@@ -14,7 +16,9 @@ import { computeAttendanceStats } from './utils/excelUtils';
 import { generateAttendancePDF } from './utils/pdfUtils';
 import {
   CloudAuthError,
+  CloudDocExpiredError,
   DEFAULT_CLOUD_CONFIG,
+  fetchCloudMeetingDocBytes,
   fetchCloudState,
   getEffectiveReadUrl,
   hasEffectiveFlowUrls,
@@ -23,10 +27,19 @@ import {
   parseQuickConnectHash,
   syncDeleteAttendee,
   syncDeleteMeeting,
+  syncDeleteMeetingDoc,
   syncImportAttendees,
+  syncUploadMeetingDoc,
   syncUpsertAttendee,
   syncUpsertMeeting,
 } from './utils/cloudSync';
+import {
+  arrayBufferToBase64,
+  deleteLocalDocBinary,
+  getEffectiveDocAccessPolicy,
+  loadLocalDocBinary,
+  saveLocalDocBinary,
+} from './utils/docStorage';
 import { CheckInView } from './components/CheckInView';
 import { SetupView } from './components/SetupView';
 import { ReportExportView } from './components/ReportExportView';
@@ -36,6 +49,8 @@ import { PasscodeInitModal } from './components/PasscodeInitModal';
 import { MeetingQrModal } from './components/MeetingQrModal';
 import { SelfCheckInView } from './components/SelfCheckInView';
 import { TabletKioskView } from './components/TabletKioskView';
+import { AdminDashboardView } from './components/AdminDashboardView';
+import { inspectPdfPageCount, SecurePdfViewer } from './components/SecurePdfViewer';
 
 const STORAGE_KEY_V2 = 'huiqiantong_meetings_v2';
 const STORAGE_KEY_V1 = 'huiqiantong_meeting_checkin_v1';
@@ -244,6 +259,7 @@ export default function App() {
   const [passcodeModalError, setPasscodeModalError] = useState<string | null>(null);
   const [openCloudAdvanced, setOpenCloudAdvanced] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
+  const [adminPreviewDoc, setAdminPreviewDoc] = useState<MeetingDocument | null>(null);
   const [hasCompletedInitialPull, setHasCompletedInitialPull] = useState<boolean>(
     () => !initialLaunch.cloudConfig.enabled
   );
@@ -255,11 +271,25 @@ export default function App() {
 
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
-  // Debounce timers for rapid typing syncs in cloud mode
+  // Debounce timers & anti-overwrite guards for cloud sync
   const meetingSyncTimerRef = useRef<number | null>(null);
   const noteSyncTimerRef = useRef<number | null>(null);
   const isSyncingRef = useRef(false);
   const skipNextImmediatePullRef = useRef(false);
+  const inFlightWritesRef = useRef(0);
+  const writeEpochRef = useRef(0);
+  const syncPausedUntilRef = useRef(0);
+
+  const runCloudWrite = useCallback(async <T,>(task: () => Promise<T>): Promise<T> => {
+    writeEpochRef.current += 1;
+    inFlightWritesRef.current += 1;
+    try {
+      return await task();
+    } finally {
+      inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+      syncPausedUntilRef.current = Date.now() + 2500;
+    }
+  }, []);
 
   const notify = useCallback((message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
@@ -302,6 +332,8 @@ export default function App() {
 
   const meeting = activeMeeting.info;
   const attendees = activeMeeting.attendees;
+  const documents = activeMeeting.documents ?? [];
+  const docAccess = useMemo(() => getEffectiveDocAccessPolicy(activeMeeting), [activeMeeting]);
   const stats = useMemo(() => computeAttendanceStats(attendees), [attendees]);
   const lockedStats = useMemo(
     () => computeAttendanceStats(lockedMeeting?.attendees ?? []),
@@ -316,25 +348,38 @@ export default function App() {
           if (lockedMeetingId && remote.some((m) => m.id === lockedMeetingId)) {
             return lockedMeetingId;
           }
-          return remote.some((m) => m.id === prevId) ? prevId : remote[0].id;
+          if (remote.some((m) => m.id === prevId)) {
+            return prevId;
+          }
+          const firstActive = remote.find((m) => m.status !== 'archived');
+          return (firstActive ?? remote[0]).id;
         });
       } else {
-        // Remote SharePoint Lists are currently empty; initialize a blank meeting ready to create
-        const blank: MeetingRecord = {
-          id: generateId('mtg'),
-          info: {
-            title: '新會議',
-            date: todayIsoDate(),
-            time: '14:00 - 16:00',
-            location: '',
-            host: '',
-            organizer: '',
-            notes: '',
-          },
-          attendees: [],
-        };
-        setMeetings([blank]);
-        setActiveMeetingId(blank.id);
+        // Remote SharePoint Lists are currently empty; keep existing local draft instead of wiping the form every poll
+        setMeetings((prev) => {
+          if (prev.length > 0 && prev[0].id !== 'mtg-demo-2026') {
+            return prev;
+          }
+          const now = formatNowTimestamp();
+          const blank: MeetingRecord = {
+            id: generateId('mtg'),
+            info: {
+              title: '新會議',
+              date: todayIsoDate(),
+              time: '14:00 - 16:00',
+              location: '',
+              host: '',
+              organizer: '',
+              notes: '',
+            },
+            attendees: [],
+            status: 'active',
+            createdAt: now,
+            updatedAt: now,
+          };
+          setActiveMeetingId(blank.id);
+          return [blank];
+        });
       }
       setLastSyncedAt(formatClockNow());
       setHasCompletedInitialPull(true);
@@ -361,10 +406,27 @@ export default function App() {
   const pullFromCloud = useCallback(
     async (cfg: CloudSyncConfig, silent = false) => {
       if (!cfg.enabled || !getEffectiveReadUrl(cfg) || isSyncingRef.current) return;
+
+      // Skip background auto-poll while any write/debounce is in-flight or within cooldown
+      if (
+        silent &&
+        (inFlightWritesRef.current > 0 ||
+          meetingSyncTimerRef.current !== null ||
+          noteSyncTimerRef.current !== null ||
+          Date.now() < syncPausedUntilRef.current)
+      ) {
+        return;
+      }
+
+      const epochAtStart = writeEpochRef.current;
       isSyncingRef.current = true;
       setIsSyncing(true);
       try {
         const remote = await fetchCloudState(cfg);
+        // Discard stale background snapshot if the user created/edited data while the poll was in-flight
+        if (silent && writeEpochRef.current !== epochAtStart) {
+          return;
+        }
         applyRemoteMeetings(remote);
         if (!silent) {
           notify('已完成 SharePoint 雲端同步');
@@ -384,9 +446,14 @@ export default function App() {
     [applyRemoteMeetings, handleCloudAuthFailure, notify]
   );
 
-  // Auto-sync on mount and at configured interval when Cloud Mode is enabled
+  const isEditingTabPaused =
+    viewMode === 'admin' && (activeTab === 'setup' || activeTab === 'cloud');
+
+  // Auto-sync on mount and at configured interval when Cloud Mode is enabled (paused during editing tabs)
   useEffect(() => {
     if (!cloudConfig.enabled) return;
+    if (isEditingTabPaused) return;
+
     if (skipNextImmediatePullRef.current) {
       skipNextImmediatePullRef.current = false;
     } else {
@@ -401,11 +468,15 @@ export default function App() {
     }, cloudConfig.pollIntervalSec * 1000);
 
     return () => window.clearInterval(interval);
-  }, [cloudConfig, pullFromCloud]);
+  }, [cloudConfig, isEditingTabPaused, pullFromCloud]);
 
   const mutateMeetingById = useCallback(
     (meetingId: string, updater: (current: MeetingRecord) => MeetingRecord) => {
-      setMeetings((prev) => prev.map((m) => (m.id === meetingId ? updater(m) : m)));
+      writeEpochRef.current += 1;
+      const now = formatNowTimestamp();
+      setMeetings((prev) =>
+        prev.map((m) => (m.id === meetingId ? { ...updater(m), updatedAt: now } : m))
+      );
     },
     []
   );
@@ -421,7 +492,9 @@ export default function App() {
     async (meetingCode: string, updatedAttendee: Attendee): Promise<boolean> => {
       if (!cloudConfig.enabled) return true;
       try {
-        const spItemId = await syncUpsertAttendee(cloudConfig, meetingCode, updatedAttendee);
+        const spItemId = await runCloudWrite(() =>
+          syncUpsertAttendee(cloudConfig, meetingCode, updatedAttendee)
+        );
         if (spItemId !== undefined && updatedAttendee.spItemId !== spItemId) {
           setMeetings((prev) =>
             prev.map((m) =>
@@ -443,12 +516,17 @@ export default function App() {
         return false;
       }
     },
-    [cloudConfig, handleCloudWriteError]
+    [cloudConfig, handleCloudWriteError, runCloudWrite]
   );
 
   const handleUpdateMeetingInfo = useCallback(
     (nextInfo: MeetingInfo) => {
-      const updatedRecord: MeetingRecord = { ...activeMeeting, info: nextInfo };
+      const now = formatNowTimestamp();
+      const updatedRecord: MeetingRecord = {
+        ...activeMeeting,
+        info: nextInfo,
+        updatedAt: now,
+      };
       mutateActiveMeeting((m) => ({ ...m, info: nextInfo }));
 
       if (cloudConfig.enabled) {
@@ -456,7 +534,8 @@ export default function App() {
           window.clearTimeout(meetingSyncTimerRef.current);
         }
         meetingSyncTimerRef.current = window.setTimeout(() => {
-          void syncUpsertMeeting(cloudConfig, updatedRecord)
+          meetingSyncTimerRef.current = null;
+          void runCloudWrite(() => syncUpsertMeeting(cloudConfig, updatedRecord))
             .then((spItemId) => {
               if (spItemId !== undefined && updatedRecord.spItemId !== spItemId) {
                 setMeetings((prev) =>
@@ -471,10 +550,11 @@ export default function App() {
         }, 700);
       }
     },
-    [activeMeeting, cloudConfig, handleCloudWriteError, mutateActiveMeeting]
+    [activeMeeting, cloudConfig, handleCloudWriteError, mutateActiveMeeting, runCloudWrite]
   );
 
   const handleCreateMeeting = useCallback(() => {
+    const now = formatNowTimestamp();
     const newRecord: MeetingRecord = {
       id: generateId('mtg'),
       info: {
@@ -487,14 +567,19 @@ export default function App() {
         notes: '',
       },
       attendees: [],
+      documents: [],
+      status: 'active',
+      createdAt: now,
+      updatedAt: now,
     };
+    writeEpochRef.current += 1;
     setMeetings((prev) => [newRecord, ...prev]);
     setActiveMeetingId(newRecord.id);
     setActiveTab('setup');
-    notify('已建立新會議，請填寫會議資訊或匯入名單');
+    notify('已建立新會議（編輯期間已暫停自動刷新，請安心填寫）');
 
     if (cloudConfig.enabled) {
-      void syncUpsertMeeting(cloudConfig, newRecord)
+      void runCloudWrite(() => syncUpsertMeeting(cloudConfig, newRecord))
         .then((spItemId) => {
           if (spItemId !== undefined) {
             setMeetings((prev) =>
@@ -507,7 +592,44 @@ export default function App() {
           handleCloudWriteError(err, '雲端建立會議失敗');
         });
     }
-  }, [cloudConfig, handleCloudWriteError, notify]);
+  }, [cloudConfig, handleCloudWriteError, notify, runCloudWrite]);
+
+  const handleToggleArchiveMeeting = useCallback(
+    (id: string) => {
+      const target = meetings.find((m) => m.id === id);
+      if (!target) return;
+      const nextStatus = target.status === 'archived' ? 'active' : 'archived';
+      const now = formatNowTimestamp();
+      const updatedRecord: MeetingRecord = {
+        ...target,
+        status: nextStatus,
+        updatedAt: now,
+      };
+
+      mutateMeetingById(id, (m) => ({ ...m, status: nextStatus }));
+      notify(
+        nextStatus === 'archived'
+          ? `已將「${target.info.title || '未命名會議'}」封存（仍完整保留於後臺管理紀錄）`
+          : `已還原「${target.info.title || '未命名會議'}」為啟用狀態`
+      );
+
+      if (cloudConfig.enabled) {
+        void runCloudWrite(() => syncUpsertMeeting(cloudConfig, updatedRecord))
+          .then((spItemId) => {
+            if (spItemId !== undefined && updatedRecord.spItemId !== spItemId) {
+              setMeetings((prev) =>
+                prev.map((m) => (m.id === updatedRecord.id ? { ...m, spItemId } : m))
+              );
+            }
+            setLastSyncedAt(formatClockNow());
+          })
+          .catch((err: unknown) => {
+            handleCloudWriteError(err, '同步會議封存狀態失敗');
+          });
+      }
+    },
+    [cloudConfig, handleCloudWriteError, meetings, mutateMeetingById, notify, runCloudWrite]
+  );
 
   const handleDeleteMeeting = useCallback(
     (id: string) => {
@@ -515,19 +637,22 @@ export default function App() {
       const remaining = meetings.filter((m) => m.id !== id);
       if (remaining.length === 0) return;
 
+      writeEpochRef.current += 1;
       setMeetings(remaining);
-      setActiveMeetingId(remaining[0].id);
+      const nextActive = remaining.find((m) => m.status !== 'archived') ?? remaining[0];
+      setActiveMeetingId(nextActive.id);
+      target?.documents?.forEach((d) => void deleteLocalDocBinary(d.id));
       notify(`已刪除會議「${target?.info.title || '未命名會議'}」`);
 
       if (cloudConfig.enabled && target) {
-        void syncDeleteMeeting(cloudConfig, target)
+        void runCloudWrite(() => syncDeleteMeeting(cloudConfig, target))
           .then(() => setLastSyncedAt(formatClockNow()))
           .catch((err: unknown) => {
             handleCloudWriteError(err, '雲端刪除會議失敗');
           });
       }
     },
-    [cloudConfig, handleCloudWriteError, meetings, notify]
+    [cloudConfig, handleCloudWriteError, meetings, notify, runCloudWrite]
   );
 
   const handleCompleteCheckInForMeeting = useCallback(
@@ -612,6 +737,7 @@ export default function App() {
           window.clearTimeout(noteSyncTimerRef.current);
         }
         noteSyncTimerRef.current = window.setTimeout(() => {
+          noteSyncTimerRef.current = null;
           void pushAttendeeToCloud(activeMeeting.id, updated);
         }, 700);
       }
@@ -703,11 +829,16 @@ export default function App() {
       if (cloudConfig.enabled) {
         void (async () => {
           try {
-            if (importedMeeting) {
-              await syncUpsertMeeting(cloudConfig, { ...activeMeeting, info: nextInfo });
-            }
+            await runCloudWrite(async () => {
+              if (importedMeeting) {
+                await syncUpsertMeeting(cloudConfig, { ...activeMeeting, info: nextInfo });
+              }
+              if (mapped.length > 0) {
+                await syncImportAttendees(cloudConfig, activeMeeting.id, mapped, mode);
+              }
+            });
             if (mapped.length > 0) {
-              await syncImportAttendees(cloudConfig, activeMeeting.id, mapped, mode);
+              syncPausedUntilRef.current = 0;
               await pullFromCloud(cloudConfig, true);
             }
           } catch (err) {
@@ -716,7 +847,7 @@ export default function App() {
         })();
       }
     },
-    [activeMeeting, cloudConfig, handleCloudWriteError, mutateActiveMeeting, pullFromCloud]
+    [activeMeeting, cloudConfig, handleCloudWriteError, mutateActiveMeeting, pullFromCloud, runCloudWrite]
   );
 
   const handleAddAttendee = useCallback(
@@ -763,14 +894,156 @@ export default function App() {
       notify('已移除該筆人員資料');
 
       if (cloudConfig.enabled && target) {
-        void syncDeleteAttendee(cloudConfig, activeMeeting.id, target)
+        void runCloudWrite(() => syncDeleteAttendee(cloudConfig, activeMeeting.id, target))
           .then(() => setLastSyncedAt(formatClockNow()))
           .catch((err: unknown) => {
             handleCloudWriteError(err, '雲端刪除人員失敗');
           });
       }
     },
-    [activeMeeting, cloudConfig, handleCloudWriteError, mutateActiveMeeting, notify]
+    [activeMeeting, cloudConfig, handleCloudWriteError, mutateActiveMeeting, notify, runCloudWrite]
+  );
+
+  const handleUpdateDocAccess = useCallback(
+    (nextPolicy: MeetingDocAccessPolicy) => {
+      const updatedRecord: MeetingRecord = {
+        ...activeMeeting,
+        docAccess: nextPolicy,
+        updatedAt: formatNowTimestamp(),
+      };
+      mutateActiveMeeting((m) => ({ ...m, docAccess: nextPolicy }));
+      notify(
+        nextPolicy.enabled ? '已更新會議文件存取設定' : '已立即關閉本場會議文件存取權限'
+      );
+
+      if (cloudConfig.enabled) {
+        void runCloudWrite(() => syncUpsertMeeting(cloudConfig, updatedRecord))
+          .then((spItemId) => {
+            if (spItemId !== undefined && updatedRecord.spItemId !== spItemId) {
+              setMeetings((prev) =>
+                prev.map((m) => (m.id === updatedRecord.id ? { ...m, spItemId } : m))
+              );
+            }
+            setLastSyncedAt(formatClockNow());
+          })
+          .catch((err: unknown) => {
+            handleCloudWriteError(err, '同步文件存取權限失敗');
+          });
+      }
+    },
+    [activeMeeting, cloudConfig, handleCloudWriteError, mutateActiveMeeting, notify, runCloudWrite]
+  );
+
+  const handleUploadDocument = useCallback(
+    async (file: File) => {
+      const buffer = await file.arrayBuffer();
+      const pageCount = await inspectPdfPageCount(buffer);
+      const docId = generateId('doc');
+      const newDoc: MeetingDocument = {
+        id: docId,
+        title: file.name.replace(/\.pdf$/i, '') || file.name,
+        fileName: file.name,
+        fileSize: file.size,
+        pageCount,
+        uploadedAt: formatNowTimestamp(),
+      };
+
+      // Always store in local IndexedDB for local mode & instant preview on current device
+      await saveLocalDocBinary(docId, buffer);
+
+      mutateActiveMeeting((m) => ({
+        ...m,
+        documents: [...(m.documents ?? []), newDoc],
+      }));
+
+      if (cloudConfig.enabled) {
+        try {
+          const base64 = arrayBufferToBase64(buffer);
+          const spItemId = await runCloudWrite(() =>
+            syncUploadMeetingDoc(cloudConfig, activeMeeting.id, newDoc, base64)
+          );
+          if (spItemId !== undefined) {
+            setMeetings((prev) =>
+              prev.map((m) =>
+                m.id !== activeMeeting.id
+                  ? m
+                  : {
+                      ...m,
+                      documents: (m.documents ?? []).map((d) =>
+                        d.id === docId ? { ...d, spItemId } : d
+                      ),
+                    }
+              )
+            );
+          }
+          setLastSyncedAt(formatClockNow());
+          notify(`已上傳會議文件「${newDoc.title}」並同步至雲端`);
+        } catch (err) {
+          handleCloudWriteError(
+            err,
+            '已暫存於本機，但雲端上傳失敗（請確認 Power Automate 已設定 upload_doc）'
+          );
+        }
+      } else {
+        notify(`已新增會議文件「${newDoc.title}」`);
+      }
+    },
+    [activeMeeting.id, cloudConfig, handleCloudWriteError, mutateActiveMeeting, notify, runCloudWrite]
+  );
+
+  const handleDeleteDocument = useCallback(
+    (docId: string) => {
+      const target = (activeMeeting.documents ?? []).find((d) => d.id === docId);
+      if (!target) return;
+
+      mutateActiveMeeting((m) => ({
+        ...m,
+        documents: (m.documents ?? []).filter((d) => d.id !== docId),
+      }));
+      void deleteLocalDocBinary(docId);
+      notify(`已移除會議文件「${target.title}」`);
+
+      if (cloudConfig.enabled) {
+        void runCloudWrite(() => syncDeleteMeetingDoc(cloudConfig, activeMeeting.id, target))
+          .then(() => setLastSyncedAt(formatClockNow()))
+          .catch((err: unknown) => {
+            handleCloudWriteError(err, '雲端刪除會議文件失敗');
+          });
+      }
+    },
+    [activeMeeting, cloudConfig, handleCloudWriteError, mutateActiveMeeting, notify, runCloudWrite]
+  );
+
+  const handleLoadDocumentBytes = useCallback(
+    async (meetingCode: string, doc: MeetingDocument, allowLocalFallback = true): Promise<ArrayBuffer> => {
+      // In cloud mode for attendees (allowLocalFallback=false), always fetch from Power Automate so server-side expiry is enforced
+      if (cloudConfig.enabled) {
+        try {
+          return await fetchCloudMeetingDocBytes(cloudConfig, meetingCode, doc);
+        } catch (err) {
+          if (err instanceof CloudAuthError) {
+            handleCloudAuthFailure(err);
+            throw err;
+          }
+          if (err instanceof CloudDocExpiredError) {
+            throw err;
+          }
+          // Fall back to local IndexedDB if uploader is previewing locally before configuring Power Automate get_doc
+          if (allowLocalFallback) {
+            const localBytes = await loadLocalDocBinary(doc.id);
+            if (localBytes) return localBytes;
+          }
+          throw err;
+        }
+      }
+
+      const localBytes = await loadLocalDocBinary(doc.id);
+      if (!localBytes) {
+        throw new Error('本機找不到此 PDF 檔案（若於其他裝置上傳，請啟用 SharePoint 雲端同步）。');
+      }
+      return localBytes;
+    },
+    [cloudConfig, handleCloudAuthFailure]
   );
 
   const handleClearAllSignatures = useCallback(() => {
@@ -908,6 +1181,9 @@ export default function App() {
           onAddWalkIn={(name, unit, title) =>
             handleAddWalkInForMeeting(lockedMeeting, name, unit, title)
           }
+          onLoadDocumentBytes={(doc) =>
+            handleLoadDocumentBytes(lockedMeeting?.id ?? activeMeeting.id, doc, true)
+          }
           onManualSync={() => void pullFromCloud(cloudConfig, false)}
           onOpenPasscodeModal={() => {
             setPasscodeModalError(null);
@@ -915,7 +1191,23 @@ export default function App() {
           }}
           onExitToAdmin={handleExitSpecialMode}
         />
-        {sharedOverlays}
+        <SecurePdfViewer
+        open={Boolean(adminPreviewDoc)}
+        doc={adminPreviewDoc}
+        loadBytes={(doc) => handleLoadDocumentBytes(activeMeeting.id, doc, true)}
+        watermarkText={
+          docAccess.watermarkEnabled
+            ? `僅供會議線上閱讀 · 承辦人預覽（${meeting.organizer || '主辦單位'}）· ${meeting.date || ''}`
+            : null
+        }
+        accessAllowed
+        expiresAtMs={null}
+        expiresAtLabel={null}
+        bypassExpiry
+        onClose={() => setAdminPreviewDoc(null)}
+      />
+
+      {sharedOverlays}
       </>
     );
   }
@@ -963,7 +1255,23 @@ export default function App() {
           />
         )}
 
-        {sharedOverlays}
+        <SecurePdfViewer
+        open={Boolean(adminPreviewDoc)}
+        doc={adminPreviewDoc}
+        loadBytes={(doc) => handleLoadDocumentBytes(activeMeeting.id, doc, true)}
+        watermarkText={
+          docAccess.watermarkEnabled
+            ? `僅供會議線上閱讀 · 承辦人預覽（${meeting.organizer || '主辦單位'}）· ${meeting.date || ''}`
+            : null
+        }
+        accessAllowed
+        expiresAtMs={null}
+        expiresAtLabel={null}
+        bypassExpiry
+        onClose={() => setAdminPreviewDoc(null)}
+      />
+
+      {sharedOverlays}
       </>
     );
   }
@@ -972,6 +1280,7 @@ export default function App() {
     { id: 'checkin', label: '現場簽到' },
     { id: 'setup', label: '會議與名單設定' },
     { id: 'export', label: '報表預覽與匯出' },
+    { id: 'admin', label: '後臺管理' },
     { id: 'cloud', label: '雲端連線' },
   ];
 
@@ -1056,11 +1365,12 @@ export default function App() {
 
       {/* Main Workspace Viewport */}
       <main className="mx-auto w-full max-w-[1360px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
-        {activeTab !== 'cloud' && (
+        {activeTab !== 'cloud' && activeTab !== 'admin' && (
           <MeetingSwitcherBar
             meetings={meetings}
             activeMeetingId={activeMeeting.id}
             cloudEnabled={cloudConfig.enabled}
+            autoSyncPaused={isEditingTabPaused}
             isSyncing={isSyncing}
             lastSyncedAt={lastSyncedAt}
             onSelectMeeting={setActiveMeetingId}
@@ -1084,12 +1394,15 @@ export default function App() {
           <CheckInView
             meeting={meeting}
             attendees={attendees}
+            documents={documents}
+            docAccess={docAccess}
             stats={stats}
             onCompleteCheckIn={handleCompleteCheckIn}
             onMarkStatus={handleMarkStatus}
             onUpdateStatusNote={handleUpdateStatusNote}
             onCancelCheckIn={handleCancelCheckIn}
             onAddWalkIn={handleAddWalkIn}
+            onUpdateDocAccess={handleUpdateDocAccess}
             onNavigateToSetup={() => setActiveTab('setup')}
           />
         )}
@@ -1098,11 +1411,17 @@ export default function App() {
           <SetupView
             meeting={meeting}
             attendees={attendees}
+            documents={documents}
+            docAccess={docAccess}
             onUpdateMeeting={handleUpdateMeetingInfo}
             onImportRoster={handleImportRoster}
             onAddAttendee={handleAddAttendee}
             onUpdateAttendee={handleUpdateAttendee}
             onDeleteAttendee={handleDeleteAttendee}
+            onUploadDocument={handleUploadDocument}
+            onDeleteDocument={handleDeleteDocument}
+            onUpdateDocAccess={handleUpdateDocAccess}
+            onPreviewDocument={setAdminPreviewDoc}
             onClearAllSignatures={handleClearAllSignatures}
             onResetSampleData={handleResetSampleData}
             onNotify={notify}
@@ -1114,6 +1433,25 @@ export default function App() {
             meeting={meeting}
             attendees={attendees}
             stats={stats}
+            onNotify={notify}
+          />
+        )}
+
+        {activeTab === 'admin' && (
+          <AdminDashboardView
+            meetings={meetings}
+            activeMeetingId={activeMeeting.id}
+            cloudEnabled={cloudConfig.enabled}
+            isSyncing={isSyncing}
+            lastSyncedAt={lastSyncedAt}
+            onOpenMeeting={(id, tab) => {
+              setActiveMeetingId(id);
+              setActiveTab(tab);
+            }}
+            onCreateMeeting={handleCreateMeeting}
+            onToggleArchiveMeeting={handleToggleArchiveMeeting}
+            onDeleteMeeting={handleDeleteMeeting}
+            onManualSync={() => void pullFromCloud(cloudConfig, false)}
             onNotify={notify}
           />
         )}
@@ -1145,6 +1483,22 @@ export default function App() {
           setShowPasscodeModal(true);
         }}
         onNotify={notify}
+      />
+
+      <SecurePdfViewer
+        open={Boolean(adminPreviewDoc)}
+        doc={adminPreviewDoc}
+        loadBytes={(doc) => handleLoadDocumentBytes(activeMeeting.id, doc, true)}
+        watermarkText={
+          docAccess.watermarkEnabled
+            ? `僅供會議線上閱讀 · 承辦人預覽（${meeting.organizer || '主辦單位'}）· ${meeting.date || ''}`
+            : null
+        }
+        accessAllowed
+        expiresAtMs={null}
+        expiresAtLabel={null}
+        bypassExpiry
+        onClose={() => setAdminPreviewDoc(null)}
       />
 
       {sharedOverlays}

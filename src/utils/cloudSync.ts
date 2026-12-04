@@ -3,9 +3,12 @@ import {
   type AttendanceStatus,
   type Attendee,
   type CloudSyncConfig,
+  type MeetingDocAccessPolicy,
+  type MeetingDocument,
   type MeetingInfo,
   type MeetingRecord,
 } from '../types/meeting';
+import { base64ToArrayBuffer, getEffectiveDocAccessPolicy } from './docStorage';
 
 /**
  * 預設讀取／寫入 Power Automate 流程 HTTP URL 常數。
@@ -35,6 +38,13 @@ export class CloudAuthError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'CloudAuthError';
+  }
+}
+
+export class CloudDocExpiredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CloudDocExpiredError';
   }
 }
 
@@ -86,6 +96,20 @@ function normalizeStatus(raw: string): AttendanceStatus {
   if (s === 'leave' || s === '請假') return 'leave';
   if (s === 'absent' || s === '未到') return 'absent';
   return 'pending';
+}
+
+function normalizeTimestamp(raw: string): string | undefined {
+  const s = raw.trim();
+  if (!s) return undefined;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(s)) return s;
+  const parsed = Date.parse(s);
+  if (Number.isNaN(parsed)) return s;
+  const d = new Date(parsed);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(
+    d.getMinutes()
+  ).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
 }
 
 function unwrapArray(input: unknown): RawRecord[] {
@@ -147,8 +171,42 @@ export async function fetchCloudState(config: CloudSyncConfig): Promise<MeetingR
   const data = (await res.json()) as RawRecord;
   const rawMeetings = unwrapArray(data.meetings);
   const rawAttendees = unwrapArray(data.attendees);
+  const rawDocuments = unwrapArray(data.documents);
 
   const attendeesByMeeting = new Map<string, Attendee[]>();
+  const documentsByMeeting = new Map<string, MeetingDocument[]>();
+
+  for (const row of rawDocuments) {
+    const meetingCode = readStr(row, 'MeetingCode', 'meetingId', 'MeetingId');
+    if (!meetingCode) continue;
+
+    const spItemId = readNum(row, 'ID', 'Id', 'id', 'spItemId');
+    const docId =
+      readStr(row, 'DocId', 'docId', 'DocCode') ||
+      (spItemId !== undefined ? `sp-doc-${spItemId}` : `doc-${Math.random().toString(36).slice(2, 8)}`);
+
+    const fileName =
+      readStr(row, 'FileName', 'fileName', '{FilenameWithExtension}', 'FileLeafRef') ||
+      `${readStr(row, 'Title', 'title') || '會議文件'}.pdf`;
+    const title = readStr(row, 'Title', 'title') || fileName.replace(/\.pdf$/i, '');
+    const fileSize = readNum(row, 'FileSize', 'fileSize', 'Size') ?? 0;
+    const pageCount = readNum(row, 'PageCount', 'pageCount');
+    const uploadedAt = readStr(row, 'UploadedAt', 'uploadedAt', 'Created') || '';
+
+    const doc: MeetingDocument = {
+      id: docId,
+      spItemId,
+      title,
+      fileName,
+      fileSize,
+      pageCount,
+      uploadedAt,
+    };
+
+    const docList = documentsByMeeting.get(meetingCode) ?? [];
+    docList.push(doc);
+    documentsByMeeting.set(meetingCode, docList);
+  }
 
   for (const row of rawAttendees) {
     const meetingCode = readStr(row, 'MeetingCode', 'meetingId', 'MeetingId');
@@ -200,11 +258,36 @@ export async function fetchCloudState(config: CloudSyncConfig): Promise<MeetingR
       notes: readStr(row, 'Notes', 'notes'),
     };
 
+    const docEnabledRaw = readStr(row, 'DocAccessEnabled', 'docAccessEnabled').toLowerCase();
+    const docAccessEndRaw = readStr(row, 'DocAccessEnd', 'docAccessEnd').trim();
+    const docWatermarkRaw = readStr(row, 'DocWatermarkEnabled', 'docWatermarkEnabled').toLowerCase();
+
+    const hasDocPolicy = Boolean(docEnabledRaw || docAccessEndRaw || docWatermarkRaw);
+    const docAccess: MeetingDocAccessPolicy | undefined = hasDocPolicy
+      ? {
+          enabled: docEnabledRaw ? docEnabledRaw !== 'false' && docEnabledRaw !== '0' : true,
+          accessEnd: docAccessEndRaw || undefined,
+          watermarkEnabled: docWatermarkRaw
+            ? docWatermarkRaw !== 'false' && docWatermarkRaw !== '0'
+            : true,
+        }
+      : undefined;
+
+    const rawStatus = readStr(row, 'MeetingStatus', 'meetingStatus', 'Status').trim().toLowerCase();
+    const status = rawStatus === 'archived' || rawStatus === '已封存' ? 'archived' : 'active';
+    const createdAt = normalizeTimestamp(readStr(row, 'CreatedAt', 'createdAt', 'Created'));
+    const updatedAt = normalizeTimestamp(readStr(row, 'UpdatedAt', 'updatedAt', 'Modified'));
+
     return {
       id: meetingCode,
       spItemId,
       info,
       attendees: attendeesByMeeting.get(meetingCode) ?? [],
+      documents: documentsByMeeting.get(meetingCode) ?? [],
+      docAccess,
+      status,
+      createdAt,
+      updatedAt,
     };
   });
 
@@ -251,6 +334,7 @@ export async function syncUpsertMeeting(
   config: CloudSyncConfig,
   meeting: MeetingRecord
 ): Promise<number | undefined> {
+  const policy = getEffectiveDocAccessPolicy(meeting);
   const res = await postWriteAction(config, {
     action: 'upsert_meeting',
     spItemId: meeting.spItemId ?? 0,
@@ -263,6 +347,12 @@ export async function syncUpsertMeeting(
       Host: meeting.info.host,
       Organizer: meeting.info.organizer,
       Notes: meeting.info.notes,
+      DocAccessEnabled: policy.enabled ? 'true' : 'false',
+      DocAccessEnd: policy.accessEnd ?? '',
+      DocWatermarkEnabled: policy.watermarkEnabled ? 'true' : 'false',
+      MeetingStatus: meeting.status ?? 'active',
+      CreatedAt: meeting.createdAt ?? '',
+      UpdatedAt: meeting.updatedAt ?? '',
     },
   });
   return readNum(res, 'spItemId', 'ID', 'id');
@@ -332,6 +422,111 @@ export async function syncDeleteAttendee(
     meetingCode,
     attendeeCode: attendee.id,
   });
+}
+
+export async function syncUploadMeetingDoc(
+  config: CloudSyncConfig,
+  meetingCode: string,
+  doc: MeetingDocument,
+  contentBase64: string
+): Promise<number | undefined> {
+  const res = await postWriteAction(config, {
+    action: 'upload_doc',
+    meetingCode,
+    doc: {
+      DocId: doc.id,
+      MeetingCode: meetingCode,
+      Title: doc.title,
+      FileName: doc.fileName,
+      FileSize: doc.fileSize,
+      PageCount: doc.pageCount ?? 0,
+      UploadedAt: doc.uploadedAt,
+    },
+    contentBase64,
+  });
+  return readNum(res, 'spItemId', 'ID', 'id');
+}
+
+export async function syncDeleteMeetingDoc(
+  config: CloudSyncConfig,
+  meetingCode: string,
+  doc: MeetingDocument
+): Promise<void> {
+  await postWriteAction(config, {
+    action: 'delete_doc',
+    spItemId: doc.spItemId ?? 0,
+    meetingCode,
+    docId: doc.id,
+    fileName: doc.fileName,
+  });
+}
+
+/**
+ * Fetches a single PDF document binary from Power Automate (`action: "get_doc"`).
+ * Server-side Power Automate validates passcode AND meeting access window before returning content.
+ */
+export async function fetchCloudMeetingDocBytes(
+  config: CloudSyncConfig,
+  meetingCode: string,
+  doc: MeetingDocument
+): Promise<ArrayBuffer> {
+  const writeUrl = getEffectiveWriteUrl(config);
+  if (!writeUrl) {
+    throw new Error('尚未設定流程網址，無法從雲端載入文件');
+  }
+
+  const passcode = config.passcode.trim();
+  if (!passcode) {
+    throw new CloudAuthError('請輸入「公司通行碼」以驗證身分。');
+  }
+
+  const res = await fetch(writeUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      passcode,
+      action: 'get_doc',
+      spItemId: doc.spItemId ?? 0,
+      meetingCode,
+      docId: doc.id,
+      fileName: doc.fileName,
+    }),
+  });
+
+  if (res.status === 401) {
+    throw new CloudAuthError('公司通行碼驗證失敗，請重新驗證。');
+  }
+
+  if (res.status === 403) {
+    throw new CloudDocExpiredError('本場會議已結束或文件存取權限已關閉，無法再開啟閱讀。');
+  }
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`載入會議文件失敗（HTTP ${res.status}）${text ? `：${text.slice(0, 120)}` : ''}`);
+  }
+
+  const contentType = res.headers.get('content-type') ?? '';
+  if (contentType.includes('application/pdf') || contentType.includes('application/octet-stream')) {
+    return res.arrayBuffer();
+  }
+
+  const data = (await res.json()) as RawRecord;
+  if (data.expired === true || data.accessDenied === true) {
+    throw new CloudDocExpiredError('本場會議已結束或文件存取權限已關閉，無法再開啟閱讀。');
+  }
+
+  // Support both custom { contentBase64 } and native SharePoint Get file content { $content } or { fileContent: { $content } }
+  let base64 = readStr(data, 'contentBase64', '$content', 'base64', 'content');
+  if (!base64 && data.fileContent && typeof data.fileContent === 'object') {
+    base64 = readStr(data.fileContent as RawRecord, '$content', 'contentBase64');
+  }
+
+  if (!base64) {
+    throw new Error('雲端未回傳有效的 PDF 文件內容，請確認 Power Automate 的 get_doc 分支設定。');
+  }
+
+  return base64ToArrayBuffer(base64);
 }
 
 function encodeBase64Url(payload: string): string {

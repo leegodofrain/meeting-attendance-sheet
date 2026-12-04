@@ -7,6 +7,7 @@ interface MeetingSwitcherBarProps {
   meetings: MeetingRecord[];
   activeMeetingId: string;
   cloudEnabled: boolean;
+  autoSyncPaused?: boolean;
   isSyncing: boolean;
   lastSyncedAt: string | null;
   onSelectMeeting: (id: string) => void;
@@ -22,6 +23,7 @@ export function MeetingSwitcherBar({
   meetings,
   activeMeetingId,
   cloudEnabled,
+  autoSyncPaused = false,
   isSyncing,
   lastSyncedAt,
   onSelectMeeting,
@@ -35,6 +37,10 @@ export function MeetingSwitcherBar({
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const activeMeeting = meetings.find((m) => m.id === activeMeetingId);
+  // Show non-archived meetings in daily selector, plus current meeting if user opened an archived one
+  const visibleMeetings = meetings.filter(
+    (m) => m.status !== 'archived' || m.id === activeMeetingId
+  );
 
   return (
     <div className="no-print mb-5 flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
@@ -49,8 +55,9 @@ export function MeetingSwitcherBar({
           onChange={(e) => onSelectMeeting(e.target.value)}
           className="min-h-[38px] max-w-[260px] truncate rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-900 focus:border-[#1e3a5f] focus:outline-none sm:max-w-[360px]"
         >
-          {meetings.map((m) => (
+          {visibleMeetings.map((m) => (
             <option key={m.id} value={m.id}>
+              {m.status === 'archived' ? '[已封存] ' : ''}
               {m.info.date ? `[${m.info.date}] ` : ''}
               {m.info.title || '未命名會議'}（{m.attendees.length} 人）
             </option>
@@ -102,7 +109,7 @@ export function MeetingSwitcherBar({
         {cloudEnabled ? (
           <>
             <span className="tabular-nums">
-              SharePoint 雲端同步
+              {autoSyncPaused ? '編輯中已暫停自動刷新' : 'SharePoint 雲端同步'}
               {lastSyncedAt ? ` · 更新於 ${lastSyncedAt}` : ''}
             </span>
             <button

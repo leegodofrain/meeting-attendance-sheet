@@ -24,11 +24,34 @@ export interface Attendee {
   isWalkIn?: boolean;
 }
 
+export interface MeetingDocument {
+  id: string; // Unique document code (DocId)
+  spItemId?: number; // SharePoint Document Library Item ID
+  title: string; // Display title
+  fileName: string; // Original PDF filename
+  fileSize: number; // Bytes
+  pageCount?: number; // Total PDF pages
+  uploadedAt: string; // YYYY-MM-DD HH:mm:ss
+}
+
+export interface MeetingDocAccessPolicy {
+  enabled: boolean; // Manual master switch (can immediately revoke access)
+  accessEnd?: string; // Local datetime string YYYY-MM-DDTHH:mm
+  watermarkEnabled: boolean; // Draw translucent anti-leak reader watermark on canvas
+}
+
+export type MeetingLifecycleStatus = 'active' | 'archived';
+
 export interface MeetingRecord {
   id: string;
   spItemId?: number; // SharePoint List Item numeric ID
   info: MeetingInfo;
   attendees: Attendee[];
+  documents?: MeetingDocument[];
+  docAccess?: MeetingDocAccessPolicy;
+  status?: MeetingLifecycleStatus; // 'active' (default) | 'archived'
+  createdAt?: string; // YYYY-MM-DD HH:mm:ss
+  updatedAt?: string; // YYYY-MM-DD HH:mm:ss
 }
 
 export interface CloudSyncConfig {
@@ -57,7 +80,7 @@ export interface UnitAttendanceStat {
   rate: number;
 }
 
-export type WorkspaceTab = 'checkin' | 'setup' | 'export' | 'cloud';
+export type WorkspaceTab = 'checkin' | 'setup' | 'export' | 'admin' | 'cloud';
 
 export type AppViewMode = 'admin' | 'self_checkin' | 'tablet_kiosk';
 

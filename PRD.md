@@ -1,6 +1,6 @@
 # 產品需求規格書（PRD）— 會簽通（會議手寫簽到系統）
 
-> **文件版本**：v2.0（依目前程式碼實作完整盤點）  
+> **文件版本**：v2.2（修復編輯中自動同步覆蓋並新增「後臺管理」全系統會議紀錄總覽）  
 > **最後更新日期**：2026-12-05  
 > **產品名稱**：會簽通 — 會議手寫簽到系統（Meeting Attendance Sheet）  
 > **專案代號**：`meeting-attendance-sheet`
@@ -28,7 +28,7 @@
 | --- | --- | --- | --- |
 | **會議主辦／承辦人員** | 會前於電腦準備會議資訊、匯入名單、會後匯出 PDF / Excel 歸檔 | `admin`（完整管理介面） | 建立／編輯／刪除會議、Excel/CSV/貼上匯入名單、產生與投影會議 QR Code、下載海報、匯出 PDF 與 Excel、管理雲端連線。 |
 | **現場報到櫃檯工作人員** | 會議現場協助貴賓報到、登記請假／未到與備註 | `admin`（現場簽到分頁） | 搜尋點名、協助手寫簽名、標記請假／未到與事由、現場補登、取消／重設報到狀態。 |
-| **與會人員（手機自簽）** | 以個人手機掃描投影螢幕或門口海報上的會議 QR Code | `self_checkin`（手機自助簽到） | **鎖定單一會議**；搜尋或點選自己姓名、手寫簽名送出報到、查看簽到成功回執、現場補登自己資料。**無法**切換會議、管理名單、標記他人缺席或匯出報表。 |
+| **與會人員（手機自簽）** | 以個人手機掃描投影螢幕或門口海報上的會議 QR Code | `self_checkin`（手機自助簽到） | **鎖定單一會議**；搜尋或點選自己姓名、手寫簽名送出報到、查看簽到成功回執、現場補登自己資料，並於**完成簽到後在有效期限內線上閱讀會議 PDF 文件（不可下載、含個人浮水印）**。**無法**切換會議、管理名單、標記他人缺席或匯出報表。 |
 | **與會人員（公用平板）** | 於會議室入口公用平板（iPad / Android 平板）輪流手寫簽到 | `tablet_kiosk`（公用平板模式） | **鎖定單一會議**；大按鈕搜尋姓名、大面積手寫簽名、完成後自動歸零供下一位簽到、可喚出 QR Code 讓排隊人員改用手機掃碼分流。需二次確認方可退出回管理模式。 |
 | **系統管理員／建置者** | 一次性建置公司 SharePoint 清單、Power Automate 流程與 GitHub Pages | 原始碼 / `.env` / GitHub Secrets | 設定 `VITE_READ_FLOW_URL`、`VITE_WRITE_FLOW_URL` 與公司通行碼，或於「雲端連線 → 進階設定」臨時覆寫端點測試。 |
 
@@ -46,6 +46,7 @@
 | QR Code 生成 | **qrcode** (`qrcode` + `@types/qrcode`) | 100% 前端離線生成高解析度 QR Code Data URL 與海報 Canvas 合成 |
 | Excel 處理 | **SheetJS (`xlsx` `^0.18.5`)** | 讀取 `.xlsx` / `.xls` / `.csv`、下載匯入範本、匯出雙工作表歸檔 `.xlsx` |
 | PDF 產製 | **jsPDF (`^4.2.1`)** + HTML5 Canvas | 以 241 DPI（`9.5 px/mm`）離屏 Canvas 繪製完美支援繁體中文與手寫簽名的多頁 A4 PDF |
+| PDF 防下載線上閱讀 | **PDF.js (`pdfjs-dist`)** + HTML5 Canvas | 離線 Worker 逐頁純畫布渲染 PDF、內嵌半透明個人浮水印、無原生下載／列印工具列 |
 | 雲端資料庫 | **Microsoft SharePoint Lists** | `Meetings`（會議主檔）與 `Attendees`（人員與簽到紀錄）兩張清單 |
 | API 閘道 | **Microsoft Power Automate** | 兩條 HTTP Trigger 流程（Read Flow / Write Flow）負責 `passcode` 驗證與 SharePoint CRUD |
 | 部署託管 | **GitHub Pages**（GitHub Actions） | 推送至 `main` 自動注入 Secrets 建置並部署 |
@@ -96,6 +97,8 @@ flowchart LR
 | `src/utils/excelUtils.ts` | Excel/CSV 解析（含智慧欄名對應與無表頭降級）、批次文字貼上解析、總體與各單位出席率計算、匯入範本下載、雙工作表歸檔 `.xlsx` 匯出。 |
 | `src/utils/pdfUtils.ts` | 241 DPI 離屏 Canvas A4 排版引擎，負責封面表頭、續頁表頭、手寫簽名影像等比嵌入、頁碼頁尾與 `jsPDF` 打包下載。 |
 | `src/data/sampleData.ts` | 預設示範會議資訊、12 位與會者名單與 3 組程式繪製示範手寫簽名，供初次本機模式體驗。 |
+| `src/utils/docStorage.ts` | 本機 `IndexedDB`（`huiqiantong_docs_db`）PDF 二進位檔案暫存、Base64 轉換、檔案大小格式化、預設截止時間推算與存取權限即時判定工具。 |
+| `src/components/SecurePdfViewer.tsx` | 純 Canvas 防下載 PDF 線上閱讀器（`pdfjs-dist` 渲染、畫布直繪防外流浮水印、禁用右鍵／選取／列印／`Ctrl+S`/`Ctrl+P`、每秒到期檢查並自動清空畫布）。 |
 | `src/components/PasscodeInitModal.tsx` | 初始化公司通行碼驗證彈窗（支援密碼顯隱、缺少預設網址警示、暫以本機模式使用與跳轉進階設定）。 |
 | `src/components/MeetingSwitcherBar.tsx` | 頂部會議切換列（切換會議、新建會議、刪除會議、開啟會議 QR Code、切換公用平板模式、雲端同步狀態與快速連線按鈕）。 |
 | `src/components/CheckInView.tsx` | 管理／櫃檯端現場簽到工作區（5 欄 KPI 統計、左側名單篩選搜尋與補登、右側手寫簽名與請假／未到狀態切換）。 |
@@ -105,6 +108,7 @@ flowchart LR
 | `src/components/TabletKioskView.tsx` | 公用平板專用全螢幕簽到介面（隱藏管理功能、雙欄觸控最佳化、完成自動歸零迎接下一位、內嵌手機掃碼 QR Code 分流、退出確認）。 |
 | `src/components/SetupView.tsx` | 會議基本資訊表單、Excel/CSV 拖曳匯入、批次貼上、單筆新增／行內編輯／刪除、清除全部簽名與還原示範資料。 |
 | `src/components/ReportExportView.tsx` | 全部名冊／僅已報到範圍切換、各單位出席率統計表、正式 A4 紙本樣式即時預覽、直接列印與 PDF / Excel 下載。 |
+| `src/components/AdminDashboardView.tsx` | 後臺管理總覽介面（全系統 5 欄 KPI、歷史會議搜尋／狀態與期間篩選／排序、封存與還原、單場快速 PDF/Excel 匯出與全系統會議總表 Excel 匯出）。 |
 | `src/components/CloudSyncView.tsx` | 精簡雲端同步設定表單（通行碼＋同步頻率）、可收合進階 URL 檢視／覆寫區、平板快速連線網址複製，以及 4 分頁互動式公司環境建置指南。 |
 | `src/components/ConfirmDialog.tsx` | 通用無障礙確認對話框（支援 ESC 關閉、危險操作紅色樣式）。 |
 
@@ -264,7 +268,28 @@ flowchart TD
    - 工作表 2「**會議與出席摘要**」：會議資訊區塊 ＋ 出席率統計摘要 ＋ 各單位出席統計明細。
    - 輸出檔名：`<會議名稱>_<日期>_報到清單.xlsx`。
 
-### FR-09：SharePoint 雲端同步與初始化公司通行碼驗證（`CloudSyncView` / `PasscodeInitModal`）
+### FR-09：會前 PDF 會議文件管理與防下載線上閱讀（`SetupView` / `CheckInView` / `SelfCheckInView` / `SecurePdfViewer`）
+1. **會前 PDF 文件上傳與管理（`SetupView`）**：
+   - 支援拖曳與多檔選取 `.pdf` 上傳（單檔上限 **15 MB**），上傳時自動透過 `pdfjs-dist` 解析總頁數。
+   - 本機模式暫存於瀏覽器 `IndexedDB`（`huiqiantong_docs_db`）；雲端模式同步呼叫 Write Flow `upload_doc` 存入 SharePoint `MeetingDocs` 文件庫（並於本機快取以利承辦人即時預覽）。
+   - 提供文件清單（標題、檔名、大小、頁數、上傳時間）、承辦人線上預覽（不受到期限制）與刪除功能。
+2. **自訂存取期限與現場即時控管**：
+   - 每場會議可獨立設定 `DocAccessPolicy`：`enabled`（總開關）、`accessEnd`（`YYYY-MM-DDTHH:mm` 截止時間，預設自動帶入會議日期與結束時間）與 `watermarkEnabled`（是否啟用個人防外流浮水印，預設開啟）。
+   - `SetupView` 提供快捷預設按鈕：`套用會議結束時間`、`自現在起 +30 分鐘`、`自現在起 +2 小時`、`今日 23:59`。
+   - `CheckInView` 頂部卡片於該場會議已有文件時自動顯示即時控管列，支援一鍵「**延長 30 分鐘**」或「**立即關閉文件存取**」。
+3. **手機端簽到解鎖與閱讀流程（`SelfCheckInView`）**：
+   - 手機頁首新增「**手寫簽到**」與「**會議文件（N）**」雙分頁；完成手機簽到後於 `sessionStorage`（`huiqiantong_self_identity_v1`）記憶本人身分，並於簽到成功回執頁顯示「前往線上閱讀會議文件」快捷按鈕。
+   - **三道閘門檢查**：
+     1. 會議尚未上傳文件 → 提示尚無文件。
+     2. 超過 `accessEnd` 或承辦人已手動關閉 → 顯示「目前已無文件存取權限」，禁止開啟。
+     3. 尚未於本機完成簽到 → 引導前往手寫簽到；若已於公用平板完成簽到，提供「**選取本人已簽到姓名解鎖**」流程（僅列出 `checked_in` 名單），解鎖後同樣帶入本人姓名與單位做浮水印。
+4. **防下載與防外流閱讀器規格（`SecurePdfViewer`）**：
+   - 使用 `pdfjs-dist` 本地打包 Worker 將每一頁繪製至 HTML5 `<canvas>`，完全不暴露檔案 URL、無下載／分享／列印按鈕。
+   - 阻擋右鍵選單、拖曳、文字選取、長按存圖（`-webkit-touch-callout: none`）、`Ctrl/Cmd + S / P / C` 快捷鍵與列印輸出（`no-print`）。
+   - 啟用浮水印時，將半透明斜紋字樣（`僅供會議線上閱讀 · 姓名（單位）· 日期`）**直接繪製於 `<canvas>` 像素層**，無法透過修改 DOM 移除。
+   - 閱讀期間每秒比對系統時間與 `accessAllowed` 狀態，一旦逾時或被承辦人關閉立即銷毀 PDF 物件並清空畫布像素；雲端模式並由 Power Automate `get_doc` 於伺服器端再次驗證期限，逾期直接回傳 HTTP `403`（`CloudDocExpiredError`）。
+
+### FR-10：SharePoint 雲端同步與初始化公司通行碼驗證（`CloudSyncView` / `PasscodeInitModal`）
 1. **URL 預設常數優先順序**：
    1. 本機進階設定覆寫值（`config.readUrl` / `config.writeUrl`，若與預設相同則正規化為空字串 `''`，確保未來更新預設常數時裝置自動跟進）
    2. 環境變數 `import.meta.env.VITE_READ_FLOW_URL` / `import.meta.env.VITE_WRITE_FLOW_URL`（由本機 `.env` 或 GitHub Actions Secrets 於建置時注入）
@@ -279,7 +304,24 @@ flowchart TD
    - 提供預設收合的「**進階設定：檢視／覆寫流程 HTTP URL**」區塊，即時顯示目前端點狀態徽章（`使用系統預設常數`／`已使用自訂覆寫網址`／`尚未配置預設常數`）與「還原預設常數」按鈕。
    - 提供「複製平板快速連線網址（`#connect=`）」與「切回本機模式」功能。
    - 內建 4 分頁互動式建置指南（SharePoint 清單欄位表、讀取流程步驟與一鍵複製 JSON Schema、寫入流程 5 個 Switch Case 與 Schema、GitHub Pages Secrets 部署教學）。
-4. **輪詢最佳化**：定時輪詢僅在 `document.visibilityState === 'visible'` 且無進行中請求（`isSyncingRef` 互斥鎖）時觸發，避免背景分頁浪費 API 呼叫額度。
+4. **防覆蓋輪詢最佳化（Anti-Overwrite Sync Guard）**：
+   - **分頁感知暫停**：當使用者位於「會議與名單設定（`setup`）」或「雲端連線（`cloud`）」編輯分頁時，自動暫停背景輪詢並於工具列提示「編輯中已暫停自動刷新」（仍可手動點「立即同步」）。
+   - **寫入鎖與冷卻期**：凡有任何雲端寫入進行中（`inFlightWritesRef > 0`）、防抖計時器待執行或寫入完成後 2.5 秒冷卻期內，自動略過背景輪詢。
+   - **版本序號（`writeEpochRef`）過期丟棄**：若背景輪詢已發出但在回應前使用者有新增或編輯操作，系統自動丟棄該次過期回應，徹底避免新會議或輸入內容被覆蓋洗掉。
+   - **可見度偵測**：定時輪詢僅在 `document.visibilityState === 'visible'` 且無進行中請求時觸發。
+
+### FR-11：後臺管理 — 全系統會議紀錄與使用統計（`AdminDashboardView`）
+1. **入口與權限**：位於頂部導覽列「**後臺管理**」（`admin` 分頁），通過公司通行碼進入管理介面即可檢視；手機自助模式與公用平板模式完全隔離不可見。
+2. **全系統 5 欄 KPI 總覽**：跨全部會議（含啟用與已封存）即時彙總「累計總會議場次（啟用／封存數）」、「累計應到人次」、「累計實到人次」、「整體平均出席率」與「累計線上會議文件數」。
+3. **歷史會議查詢與排序**：
+   - 支援關鍵字搜尋（會議名稱、主辦單位、主持人、地點、會議代碼）。
+   - 支援狀態篩選（全部／啟用／已封存）、日期區間篩選（全部期間／本月／近三個月／今年度）與排序（依會議日期、最後異動、出席率、實到人數）。
+   - 時間戳記自動讀取自訂 `CreatedAt`／`UpdatedAt` 或 SharePoint 內建 `Created`／`Modified` 欄位。
+4. **封存保留與單場快捷操作**：
+   - **封存／還原（`active` ↔ `archived`）**：封存後自日常 `MeetingSwitcherBar` 下拉選單隱藏，永久保留於後臺清單；從後臺點擊「開啟」仍可檢視或匯出。
+   - 每列提供「開啟」、「設定」、「下載 PDF」、「匯出 Excel」、「封存／還原」與「永久刪除（二次確認）」。
+5. **全系統會議總表 Excel 匯出（`exportAllMeetingsSummaryExcel`）**：
+   - 匯出雙工作表檔案 `會簽通_全系統會議紀錄總表_YYYY-MM-DD.xlsx`：工作表 1「全系統會議紀錄」（17 欄明細）、工作表 2「使用統計摘要」（全系統彙總 ＋ 各主辦單位使用場次與平均出席率）。
 
 ---
 
@@ -340,6 +382,8 @@ export interface CloudSyncConfig {
 | `localStorage` | `huiqiantong_meeting_checkin_v1` | 舊版單場會議相容鍵值，初次載入若無 v2 資料會自動遷移至 v2。 |
 | `localStorage` | `huiqiantong_cloud_config_v1` | 儲存 `CloudSyncConfig`（啟用狀態、通行碼、輪詢頻率與選填自訂 URL 覆寫）。 |
 | `sessionStorage` | `huiqiantong_session_mode_v1` | 紀錄當前分頁鎖定模式 `{ mode: 'self_checkin' \| 'tablet_kiosk', meetingId }`，防止重新整理跳回管理介面。 |
+| `sessionStorage` | `huiqiantong_self_identity_v1` | 紀錄手機自助模式已驗證簽到之與會者身分 `{ meetingId, attendeeId, name, unit }`，用於解鎖會議文件與浮水印顯示。 |
+| `IndexedDB` | `huiqiantong_docs_db` (`pdf_files`) | 儲存本機模式與上傳快取之 PDF 文件二進位內容（`ArrayBuffer`），以 `docId` 為鍵，刪除文件或會議時同步清理。 |
 
 ### 6.3 SharePoint Lists 資料庫結構
 
@@ -355,6 +399,11 @@ export interface CloudSyncConfig {
 | `Host` | 單行文字 | 主持人 |
 | `Organizer` | 單行文字 | 主辦單位 |
 | `Notes` | 多行純文字 | 會議備註 |
+| `DocAccessEnabled` | 單行文字 | 是否開放會議文件線上閱讀（`'true'` / `'false'`） |
+| `DocAccessEnd` | 單行文字 | 文件存取截止時間（`YYYY-MM-DDTHH:mm`） |
+| `DocWatermarkEnabled` | 單行文字 | 是否於文件疊加個人浮水印（`'true'` / `'false'`） |
+| `MeetingStatus` | 單行文字 | 選填：`'active'`（啟用）／`'archived'`（後臺封存） |
+| `CreatedAt` / `UpdatedAt` | 單行文字 | 選填：建立與最後異動時間（未建立時自動讀取 SharePoint 內建 `Created` / `Modified`） |
 
 #### 清單 B：`Attendees`（人員與簽到紀錄）
 | 內部欄名 | SharePoint 類型 | 用途 |
@@ -370,6 +419,18 @@ export interface CloudSyncConfig {
 | `CheckedInAt` | 單行文字 | 報到或異動時間（`YYYY-MM-DD HH:mm:ss`） |
 | `SignatureData` | 多行純文字 | 壓縮後手寫簽名 PNG Data URL（`<20KB`） |
 | `IsWalkIn` | 單行文字 | 是否現場補登（`'true'` / `'false'`） |
+
+#### 文件庫 C（選用，雲端 PDF 會議文件）：`MeetingDocs`
+| 內部欄名 | SharePoint 類型 | 用途 |
+| --- | --- | --- |
+| `ID` | 系統內建整數 | SharePoint 項目主鍵（對應 `spItemId`） |
+| `DocId` | 單行文字 | 文件唯一代碼（對應 `MeetingDocument.id`） |
+| `MeetingCode` | 單行文字 | 所屬會議編號（外鍵關聯） |
+| `Title` | 內建單行文字 | 文件顯示名稱 |
+| `FileName` | 單行文字 | 原始 `.pdf` 檔名 |
+| `FileSize` | 數字 | 檔案大小（Bytes） |
+| `PageCount` | 數字 | PDF 總頁數 |
+| `UploadedAt` | 單行文字 | 上傳時間（`YYYY-MM-DD HH:mm:ss`） |
 
 ---
 
@@ -403,6 +464,9 @@ export interface CloudSyncConfig {
 | `upsert_attendee` | `spItemId`（0 表新增）, `attendee: { AttendeeCode, MeetingCode, Title, Unit, JobTitle, CheckStatus, StatusNote, CheckedInAt, SignatureData, IsWalkIn }` | 涵蓋手寫簽到、請假、未到、事由更新、編輯與現場補登；回傳 `{ ok: true, spItemId }`。 |
 | `import_attendees` | `meetingCode`, `mode`（`replace` \| `append`）, `attendees: [...]` | 若 `mode === 'replace'` 先刪除該會議舊名單，再逐筆建立新名單。 |
 | `delete_attendee` | `spItemId`, `meetingCode`, `attendeeCode` | 依 `spItemId` 刪除 `Attendees` 項目。 |
+| `upload_doc` | `meetingCode`, `doc: { DocId, MeetingCode, Title, FileName, FileSize, PageCount, UploadedAt }`, `contentBase64` | 將 Base64 轉二進位存入 `MeetingDocs` 文件庫並更新屬性，回傳 `{ ok: true, spItemId }`。 |
+| `delete_doc` | `spItemId`, `meetingCode`, `docId`, `fileName` | 依 `spItemId` 刪除 `MeetingDocs` 檔案。 |
+| `get_doc` | `spItemId`, `meetingCode`, `docId`, `fileName` | 伺服器端先檢查 `DocAccessEnabled` 與 `DocAccessEnd`：若已關閉或逾時回傳 HTTP `403`；有效則回傳 `{ ok: true, contentBase64 }` 或 SharePoint 原生 `{ fileContent: { $content } }`。 |
 
 ### 7.3 URL Hash 編碼契約（Base64URL UTF-8 JSON）
 所有連結皆採 URL Hash（`#...`），不經過 HTTP Request 傳送給靜態主機，並在前端載入解析完成後立即透過 `window.history.replaceState` 清除網址列敏感資訊：

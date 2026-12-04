@@ -223,9 +223,12 @@ export function MeetingQrModal({
 
       ctx.fillStyle = '#475569';
       ctx.font = '400 26px "Noto Sans TC", "Microsoft JhengHei", sans-serif';
+      const hasDocs = (meeting.documents?.length ?? 0) > 0;
       ctx.fillText(
         qrMode === 'self_checkin'
-          ? '搜尋並點選您的姓名 → 手寫簽名 → 完成報到'
+          ? hasDocs
+            ? '尋找姓名 → 手寫簽名 → 線上閱讀會議文件'
+            : '搜尋並點選您的姓名 → 手寫簽名 → 完成報到'
           : '免切換管理功能，與會人員可直接輪流手寫簽到',
         w / 2,
         1100
@@ -427,7 +430,9 @@ export function MeetingQrModal({
 
           <p className="mt-3 text-sm font-semibold text-slate-900">
             {qrMode === 'self_checkin'
-              ? '與會人員手機掃描後，尋找姓名即可手寫簽到'
+              ? (meeting.documents?.length ?? 0) > 0
+                ? `與會人員手機掃描後，可手寫簽到並線上閱讀 ${meeting.documents?.length} 份會議文件`
+                : '與會人員手機掃描後，尋找姓名即可手寫簽到'
               : '報到處公用平板掃描後，直接進入專用簽到櫃檯畫面'}
           </p>
           {meetingMetaText && <p className="mt-1 text-xs text-slate-500">{meetingMetaText}</p>}

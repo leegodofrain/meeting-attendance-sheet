@@ -46,7 +46,8 @@ const READ_TRIGGER_SCHEMA = `{
 const READ_RESPONSE_BODY = `{
   "ok": true,
   "meetings": @{outputs('取得項目_會議')?['body/value']},
-  "attendees": @{outputs('取得項目_人員')?['body/value']}
+  "attendees": @{outputs('取得項目_人員')?['body/value']},
+  "documents": @{outputs('取得檔案_僅內容_會議文件')?['body/value']}
 }`;
 
 const WRITE_TRIGGER_SCHEMA = `{
@@ -57,6 +58,9 @@ const WRITE_TRIGGER_SCHEMA = `{
     "spItemId": { "type": "integer" },
     "meetingCode": { "type": "string" },
     "attendeeCode": { "type": "string" },
+    "docId": { "type": "string" },
+    "fileName": { "type": "string" },
+    "contentBase64": { "type": "string" },
     "mode": { "type": "string" },
     "meeting": {
       "type": "object",
@@ -68,7 +72,25 @@ const WRITE_TRIGGER_SCHEMA = `{
         "Location": { "type": "string" },
         "Host": { "type": "string" },
         "Organizer": { "type": "string" },
-        "Notes": { "type": "string" }
+        "Notes": { "type": "string" },
+        "DocAccessEnabled": { "type": "string" },
+        "DocAccessEnd": { "type": "string" },
+        "DocWatermarkEnabled": { "type": "string" },
+        "MeetingStatus": { "type": "string" },
+        "CreatedAt": { "type": "string" },
+        "UpdatedAt": { "type": "string" }
+      }
+    },
+    "doc": {
+      "type": "object",
+      "properties": {
+        "DocId": { "type": "string" },
+        "MeetingCode": { "type": "string" },
+        "Title": { "type": "string" },
+        "FileName": { "type": "string" },
+        "FileSize": { "type": "integer" },
+        "PageCount": { "type": "integer" },
+        "UploadedAt": { "type": "string" }
       }
     },
     "attendee": {
@@ -525,6 +547,10 @@ export function CloudSyncView({
                         ['Host', '單行文字', '主持人'],
                         ['Organizer', '單行文字', '主辦單位'],
                         ['Notes', '多行文字（純文字）', '會議備註'],
+                        ['DocAccessEnabled', '單行文字', '是否開放文件閱讀（true / false）'],
+                        ['DocAccessEnd', '單行文字', '文件存取截止時間（YYYY-MM-DDTHH:mm）'],
+                        ['DocWatermarkEnabled', '單行文字', '是否疊加個人浮水印（true / false）'],
+                        ['MeetingStatus', '單行文字', '選填：active / archived（後臺封存用）'],
                       ].map(([col, type, desc]) => (
                         <tr key={col}>
                           <td className="px-3 py-2 font-mono font-medium text-slate-900">{col}</td>
@@ -573,6 +599,44 @@ export function CloudSyncView({
                     </tbody>
                   </table>
                 </div>
+              </div>
+            </div>
+
+            {/* Optional Document Library C: MeetingDocs */}
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                文件庫 C（選用，啟用雲端 PDF 會議文件時建立）：MeetingDocs
+              </h3>
+              <p className="mt-1 text-xs text-slate-500">
+                建立 1 個 SharePoint 文件庫並新增以下欄位，供存放各場會議之線上閱讀 PDF 文件。
+              </p>
+              <div className="mt-2.5 overflow-x-auto rounded-lg border border-slate-200">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
+                      <th className="px-3 py-2">欄位名稱</th>
+                      <th className="px-3 py-2">類型</th>
+                      <th className="px-3 py-2">用途</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {[
+                      ['DocId', '單行文字', '文件唯一代碼'],
+                      ['MeetingCode', '單行文字', '所屬會議編號'],
+                      ['Title', '內建（單行文字）', '文件顯示標題'],
+                      ['FileName', '單行文字', '原始 PDF 檔名'],
+                      ['FileSize', '數字', '檔案大小（Bytes）'],
+                      ['PageCount', '數字', 'PDF 頁數'],
+                      ['UploadedAt', '單行文字', '上傳時間'],
+                    ].map(([col, type, desc]) => (
+                      <tr key={col}>
+                        <td className="px-3 py-2 font-mono font-medium text-slate-900">{col}</td>
+                        <td className="px-3 py-2 text-slate-600">{type}</td>
+                        <td className="px-3 py-2 text-slate-600">{desc}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </div>
           </div>
@@ -638,6 +702,44 @@ export function CloudSyncView({
                 </pre>
               </div>
             </div>
+
+            {/* Optional Document Library C: MeetingDocs */}
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                文件庫 C（選用，啟用雲端 PDF 會議文件時建立）：MeetingDocs
+              </h3>
+              <p className="mt-1 text-xs text-slate-500">
+                建立 1 個 SharePoint 文件庫並新增以下欄位，供存放各場會議之線上閱讀 PDF 文件。
+              </p>
+              <div className="mt-2.5 overflow-x-auto rounded-lg border border-slate-200">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
+                      <th className="px-3 py-2">欄位名稱</th>
+                      <th className="px-3 py-2">類型</th>
+                      <th className="px-3 py-2">用途</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {[
+                      ['DocId', '單行文字', '文件唯一代碼'],
+                      ['MeetingCode', '單行文字', '所屬會議編號'],
+                      ['Title', '內建（單行文字）', '文件顯示標題'],
+                      ['FileName', '單行文字', '原始 PDF 檔名'],
+                      ['FileSize', '數字', '檔案大小（Bytes）'],
+                      ['PageCount', '數字', 'PDF 頁數'],
+                      ['UploadedAt', '單行文字', '上傳時間'],
+                    ].map(([col, type, desc]) => (
+                      <tr key={col}>
+                        <td className="px-3 py-2 font-mono font-medium text-slate-900">{col}</td>
+                        <td className="px-3 py-2 text-slate-600">{type}</td>
+                        <td className="px-3 py-2 text-slate-600">{desc}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         )}
 
@@ -669,6 +771,15 @@ export function CloudSyncView({
                   <li>
                     <code>delete_meeting</code>：依 <code>spItemId</code> 刪除 <strong>Meetings</strong> 項目（並刪除同 <code>MeetingCode</code> 的人員），最後「回應」<code>200</code>。
                   </li>
+                  <li>
+                    <code>upload_doc</code>（會議 PDF 上傳）：以 <code>base64ToBinary(triggerBody()?['contentBase64'])</code> 在文件庫 <strong>MeetingDocs</strong>「建立檔案」，再「更新檔案屬性」填入 <code>DocId</code>、<code>MeetingCode</code> 等欄位，最後回傳 <code>spItemId</code>。
+                  </li>
+                  <li>
+                    <code>delete_doc</code>（刪除文件）：依 <code>spItemId</code> 刪除 <strong>MeetingDocs</strong> 檔案並回應 <code>200</code>。
+                  </li>
+                  <li>
+                    <code>get_doc</code>（防過期讀取 PDF）：先查詢該 <code>meetingCode</code> 會議之 <code>DocAccessEnabled</code> 與 <code>DocAccessEnd</code>，若已關閉或已超過目前時間則直接回應 <code>403</code>；若仍在期限內則「取得檔案內容」並回應 <code>200</code>（<code>{`{"ok":true,"fileContent": ...}`}</code>）。
+                  </li>
                 </ul>
               </li>
               <li>
@@ -691,6 +802,44 @@ export function CloudSyncView({
               <pre className="mt-2 max-h-60 overflow-auto font-mono text-[11px] text-slate-700">
                 {WRITE_TRIGGER_SCHEMA}
               </pre>
+            </div>
+
+            {/* Optional Document Library C: MeetingDocs */}
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                文件庫 C（選用，啟用雲端 PDF 會議文件時建立）：MeetingDocs
+              </h3>
+              <p className="mt-1 text-xs text-slate-500">
+                建立 1 個 SharePoint 文件庫並新增以下欄位，供存放各場會議之線上閱讀 PDF 文件。
+              </p>
+              <div className="mt-2.5 overflow-x-auto rounded-lg border border-slate-200">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
+                      <th className="px-3 py-2">欄位名稱</th>
+                      <th className="px-3 py-2">類型</th>
+                      <th className="px-3 py-2">用途</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {[
+                      ['DocId', '單行文字', '文件唯一代碼'],
+                      ['MeetingCode', '單行文字', '所屬會議編號'],
+                      ['Title', '內建（單行文字）', '文件顯示標題'],
+                      ['FileName', '單行文字', '原始 PDF 檔名'],
+                      ['FileSize', '數字', '檔案大小（Bytes）'],
+                      ['PageCount', '數字', 'PDF 頁數'],
+                      ['UploadedAt', '單行文字', '上傳時間'],
+                    ].map(([col, type, desc]) => (
+                      <tr key={col}>
+                        <td className="px-3 py-2 font-mono font-medium text-slate-900">{col}</td>
+                        <td className="px-3 py-2 text-slate-600">{type}</td>
+                        <td className="px-3 py-2 text-slate-600">{desc}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         )}
