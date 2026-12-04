@@ -12,8 +12,12 @@ import { createSampleAttendees, DEFAULT_MEETING_INFO } from './data/sampleData';
 import { computeAttendanceStats } from './utils/excelUtils';
 import { generateAttendancePDF } from './utils/pdfUtils';
 import {
+  CloudAuthError,
   DEFAULT_CLOUD_CONFIG,
   fetchCloudState,
+  getEffectiveReadUrl,
+  hasEffectiveFlowUrls,
+  normalizeCloudConfigForSave,
   parseQuickConnectHash,
   syncDeleteAttendee,
   syncDeleteMeeting,
@@ -26,6 +30,7 @@ import { SetupView } from './components/SetupView';
 import { ReportExportView } from './components/ReportExportView';
 import { CloudSyncView } from './components/CloudSyncView';
 import { MeetingSwitcherBar } from './components/MeetingSwitcherBar';
+import { PasscodeInitModal } from './components/PasscodeInitModal';
 
 const STORAGE_KEY_V2 = 'huiqiantong_meetings_v2';
 const STORAGE_KEY_V1 = 'huiqiantong_meeting_checkin_v1';
@@ -124,7 +129,7 @@ function loadInitialCloudConfig(): CloudSyncConfig {
     const raw = localStorage.getItem(CLOUD_CONFIG_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<CloudSyncConfig>;
-      return { ...DEFAULT_CLOUD_CONFIG, ...parsed };
+      return normalizeCloudConfigForSave({ ...DEFAULT_CLOUD_CONFIG, ...parsed });
     }
   } catch {
     // Ignore storage errors
@@ -134,9 +139,16 @@ function loadInitialCloudConfig(): CloudSyncConfig {
 
 export default function App() {
   const [initialLocal] = useState<StoredV2State>(() => loadInitialLocalState());
+  const [initialCloud] = useState<CloudSyncConfig>(() => loadInitialCloudConfig());
   const [meetings, setMeetings] = useState<MeetingRecord[]>(initialLocal.meetings);
   const [activeMeetingId, setActiveMeetingId] = useState<string>(initialLocal.activeMeetingId);
-  const [cloudConfig, setCloudConfig] = useState<CloudSyncConfig>(() => loadInitialCloudConfig());
+  const [cloudConfig, setCloudConfig] = useState<CloudSyncConfig>(initialCloud);
+
+  const [showPasscodeModal, setShowPasscodeModal] = useState<boolean>(
+    () => !initialCloud.enabled || !initialCloud.passcode.trim() || !hasEffectiveFlowUrls(initialCloud)
+  );
+  const [passcodeModalError, setPasscodeModalError] = useState<string | null>(null);
+  const [openCloudAdvanced, setOpenCloudAdvanced] = useState(false);
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('checkin');
   const [isHeaderExporting, setIsHeaderExporting] = useState(false);
@@ -149,6 +161,7 @@ export default function App() {
   const meetingSyncTimerRef = useRef<number | null>(null);
   const noteSyncTimerRef = useRef<number | null>(null);
   const isSyncingRef = useRef(false);
+  const skipNextImmediatePullRef = useRef(false);
 
   const notify = useCallback((message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
@@ -188,42 +201,64 @@ export default function App() {
   const attendees = activeMeeting.attendees;
   const stats = useMemo(() => computeAttendanceStats(attendees), [attendees]);
 
+  const applyRemoteMeetings = useCallback((remote: MeetingRecord[]) => {
+    if (remote.length > 0) {
+      setMeetings(remote);
+      setActiveMeetingId((prevId) =>
+        remote.some((m) => m.id === prevId) ? prevId : remote[0].id
+      );
+    } else {
+      // Remote SharePoint Lists are currently empty; initialize a blank meeting ready to create
+      const blank: MeetingRecord = {
+        id: generateId('mtg'),
+        info: {
+          title: '新會議',
+          date: todayIsoDate(),
+          time: '14:00 - 16:00',
+          location: '',
+          host: '',
+          organizer: '',
+          notes: '',
+        },
+        attendees: [],
+      };
+      setMeetings([blank]);
+      setActiveMeetingId(blank.id);
+    }
+    setLastSyncedAt(formatClockNow());
+  }, []);
+
+  const handleCloudAuthFailure = useCallback((err: CloudAuthError) => {
+    setCloudConfig((prev) => ({ ...prev, enabled: false }));
+    setPasscodeModalError(err.message);
+    setShowPasscodeModal(true);
+  }, []);
+
+  const handleCloudWriteError = useCallback(
+    (err: unknown, fallbackMessage: string) => {
+      if (err instanceof CloudAuthError) {
+        handleCloudAuthFailure(err);
+      }
+      notify(err instanceof Error ? err.message : fallbackMessage, 'error');
+    },
+    [handleCloudAuthFailure, notify]
+  );
+
   const pullFromCloud = useCallback(
     async (cfg: CloudSyncConfig, silent = false) => {
-      if (!cfg.enabled || !cfg.readUrl.trim() || isSyncingRef.current) return;
+      if (!cfg.enabled || !getEffectiveReadUrl(cfg) || isSyncingRef.current) return;
       isSyncingRef.current = true;
       setIsSyncing(true);
       try {
         const remote = await fetchCloudState(cfg);
-        if (remote.length > 0) {
-          setMeetings(remote);
-          setActiveMeetingId((prevId) =>
-            remote.some((m) => m.id === prevId) ? prevId : remote[0].id
-          );
-        } else {
-          // Remote SharePoint Lists are currently empty; initialize a blank meeting ready to create
-          const blank: MeetingRecord = {
-            id: generateId('mtg'),
-            info: {
-              title: '新會議',
-              date: todayIsoDate(),
-              time: '14:00 - 16:00',
-              location: '',
-              host: '',
-              organizer: '',
-              notes: '',
-            },
-            attendees: [],
-          };
-          setMeetings([blank]);
-          setActiveMeetingId(blank.id);
-        }
-        setLastSyncedAt(formatClockNow());
+        applyRemoteMeetings(remote);
         if (!silent) {
           notify('已完成 SharePoint 雲端同步');
         }
       } catch (err) {
-        if (!silent) {
+        if (err instanceof CloudAuthError) {
+          handleCloudAuthFailure(err);
+        } else if (!silent) {
           notify(err instanceof Error ? err.message : '雲端同步失敗', 'error');
         }
       } finally {
@@ -231,13 +266,17 @@ export default function App() {
         setIsSyncing(false);
       }
     },
-    [notify]
+    [applyRemoteMeetings, handleCloudAuthFailure, notify]
   );
 
   // Auto-sync on mount and at configured interval when Cloud Mode is enabled
   useEffect(() => {
     if (!cloudConfig.enabled) return;
-    void pullFromCloud(cloudConfig, true);
+    if (skipNextImmediatePullRef.current) {
+      skipNextImmediatePullRef.current = false;
+    } else {
+      void pullFromCloud(cloudConfig, true);
+    }
 
     if (cloudConfig.pollIntervalSec <= 0) return;
     const interval = window.setInterval(() => {
@@ -279,10 +318,10 @@ export default function App() {
         }
         setLastSyncedAt(formatClockNow());
       } catch (err) {
-        notify(err instanceof Error ? err.message : '寫入 SharePoint 失敗', 'error');
+        handleCloudWriteError(err, '寫入 SharePoint 失敗');
       }
     },
-    [cloudConfig, notify]
+    [cloudConfig, handleCloudWriteError]
   );
 
   const handleUpdateMeetingInfo = useCallback(
@@ -305,12 +344,12 @@ export default function App() {
               setLastSyncedAt(formatClockNow());
             })
             .catch((err: unknown) => {
-              notify(err instanceof Error ? err.message : '同步會議資訊失敗', 'error');
+              handleCloudWriteError(err, '同步會議資訊失敗');
             });
         }, 700);
       }
     },
-    [activeMeeting, cloudConfig, mutateActiveMeeting, notify]
+    [activeMeeting, cloudConfig, handleCloudWriteError, mutateActiveMeeting]
   );
 
   const handleCreateMeeting = useCallback(() => {
@@ -343,10 +382,10 @@ export default function App() {
           setLastSyncedAt(formatClockNow());
         })
         .catch((err: unknown) => {
-          notify(err instanceof Error ? err.message : '雲端建立會議失敗', 'error');
+          handleCloudWriteError(err, '雲端建立會議失敗');
         });
     }
-  }, [cloudConfig, notify]);
+  }, [cloudConfig, handleCloudWriteError, notify]);
 
   const handleDeleteMeeting = useCallback(
     (id: string) => {
@@ -362,11 +401,11 @@ export default function App() {
         void syncDeleteMeeting(cloudConfig, target)
           .then(() => setLastSyncedAt(formatClockNow()))
           .catch((err: unknown) => {
-            notify(err instanceof Error ? err.message : '雲端刪除會議失敗', 'error');
+            handleCloudWriteError(err, '雲端刪除會議失敗');
           });
       }
     },
-    [cloudConfig, meetings, notify]
+    [cloudConfig, handleCloudWriteError, meetings, notify]
   );
 
   const handleCompleteCheckIn = useCallback(
@@ -527,12 +566,12 @@ export default function App() {
               await pullFromCloud(cloudConfig, true);
             }
           } catch (err) {
-            notify(err instanceof Error ? err.message : '雲端批次匯入失敗', 'error');
+            handleCloudWriteError(err, '雲端批次匯入失敗');
           }
         })();
       }
     },
-    [activeMeeting, cloudConfig, mutateActiveMeeting, notify, pullFromCloud]
+    [activeMeeting, cloudConfig, handleCloudWriteError, mutateActiveMeeting, pullFromCloud]
   );
 
   const handleAddAttendee = useCallback(
@@ -582,11 +621,11 @@ export default function App() {
         void syncDeleteAttendee(cloudConfig, activeMeeting.id, target)
           .then(() => setLastSyncedAt(formatClockNow()))
           .catch((err: unknown) => {
-            notify(err instanceof Error ? err.message : '雲端刪除人員失敗', 'error');
+            handleCloudWriteError(err, '雲端刪除人員失敗');
           });
       }
     },
-    [activeMeeting, cloudConfig, mutateActiveMeeting, notify]
+    [activeMeeting, cloudConfig, handleCloudWriteError, mutateActiveMeeting, notify]
   );
 
   const handleClearAllSignatures = useCallback(() => {
@@ -610,9 +649,11 @@ export default function App() {
         clearedAttendees.map((a) => syncUpsertAttendee(cloudConfig, activeMeeting.id, a))
       )
         .then(() => setLastSyncedAt(formatClockNow()))
-        .catch(() => notify('部分雲端紀錄清除失敗，請按立即同步重試', 'error'));
+        .catch((err: unknown) =>
+          handleCloudWriteError(err, '部分雲端紀錄清除失敗，請按立即同步重試')
+        );
     }
-  }, [activeMeeting, cloudConfig, mutateActiveMeeting, notify]);
+  }, [activeMeeting, cloudConfig, handleCloudWriteError, mutateActiveMeeting, notify]);
 
   const handleResetSampleData = useCallback(() => {
     const demo = createSampleMeetingRecord();
@@ -626,12 +667,16 @@ export default function App() {
   }, [cloudConfig.enabled, notify]);
 
   const handleSaveAndConnectCloud = useCallback(
-    async (nextConfig: CloudSyncConfig) => {
+    (nextConfig: CloudSyncConfig, remoteMeetings: MeetingRecord[]) => {
+      skipNextImmediatePullRef.current = true;
       setCloudConfig(nextConfig);
-      await pullFromCloud(nextConfig, true);
-      notify('已成功連線公司 SharePoint 雲端同步');
+      applyRemoteMeetings(remoteMeetings);
+      setShowPasscodeModal(false);
+      setPasscodeModalError(null);
+      setOpenCloudAdvanced(false);
+      notify('已成功驗證公司通行碼並啟用 SharePoint 雲端同步');
     },
-    [notify, pullFromCloud]
+    [applyRemoteMeetings, notify]
   );
 
   const handleDisconnectCloud = useCallback(() => {
@@ -754,7 +799,10 @@ export default function App() {
             onCreateMeeting={handleCreateMeeting}
             onDeleteMeeting={handleDeleteMeeting}
             onManualSync={() => void pullFromCloud(cloudConfig, false)}
-            onOpenCloudSettings={() => setActiveTab('cloud')}
+            onOpenCloudSettings={() => {
+              setPasscodeModalError(null);
+              setShowPasscodeModal(true);
+            }}
           />
         )}
 
@@ -800,12 +848,30 @@ export default function App() {
           <CloudSyncView
             config={cloudConfig}
             lastSyncedAt={lastSyncedAt}
+            openAdvancedByDefault={openCloudAdvanced}
             onSaveAndConnect={handleSaveAndConnectCloud}
             onDisconnect={handleDisconnectCloud}
             onNotify={notify}
           />
         )}
       </main>
+
+      <PasscodeInitModal
+        open={showPasscodeModal}
+        config={cloudConfig}
+        initialError={passcodeModalError}
+        onConnected={handleSaveAndConnectCloud}
+        onUseLocalMode={() => {
+          setShowPasscodeModal(false);
+          setPasscodeModalError(null);
+        }}
+        onOpenAdvancedSettings={() => {
+          setShowPasscodeModal(false);
+          setPasscodeModalError(null);
+          setOpenCloudAdvanced(true);
+          setActiveTab('cloud');
+        }}
+      />
 
       {/* Subtle Toast Notification */}
       {toast && (

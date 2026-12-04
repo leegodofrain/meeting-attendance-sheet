@@ -30,6 +30,9 @@ jobs:
         run: npm install --legacy-peer-deps
 
       - name: Build static site
+        env:
+          VITE_READ_FLOW_URL: ${{ secrets.VITE_READ_FLOW_URL }}
+          VITE_WRITE_FLOW_URL: ${{ secrets.VITE_WRITE_FLOW_URL }}
         run: npm run build
 
       - name: Upload artifact

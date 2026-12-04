@@ -1,21 +1,37 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronRight,
   Cloud,
   Copy,
   Database,
+  Eye,
+  EyeOff,
   Link2,
   RefreshCw,
+  RotateCcw,
+  Settings2,
   ShieldCheck,
   Unlink,
 } from 'lucide-react';
-import type { CloudSyncConfig } from '../types/meeting';
-import { buildQuickConnectUrl, fetchCloudState } from '../utils/cloudSync';
+import type { CloudSyncConfig, MeetingRecord } from '../types/meeting';
+import {
+  buildQuickConnectUrl,
+  DEFAULT_READ_FLOW_URL,
+  DEFAULT_WRITE_FLOW_URL,
+  fetchCloudState,
+  hasCustomFlowUrls,
+  hasDefaultFlowUrls,
+  hasEffectiveFlowUrls,
+  normalizeCloudConfigForSave,
+} from '../utils/cloudSync';
 
 interface CloudSyncViewProps {
   config: CloudSyncConfig;
   lastSyncedAt: string | null;
-  onSaveAndConnect: (nextConfig: CloudSyncConfig) => Promise<void>;
+  openAdvancedByDefault?: boolean;
+  onSaveAndConnect: (nextConfig: CloudSyncConfig, remoteMeetings: MeetingRecord[]) => void;
   onDisconnect: () => void;
   onNotify: (message: string, type?: 'success' | 'error') => void;
 }
@@ -94,15 +110,33 @@ const WRITE_TRIGGER_SCHEMA = `{
 export function CloudSyncView({
   config,
   lastSyncedAt,
+  openAdvancedByDefault = false,
   onSaveAndConnect,
   onDisconnect,
   onNotify,
 }: CloudSyncViewProps) {
   const [draft, setDraft] = useState<CloudSyncConfig>(config);
+  const [showPasscode, setShowPasscode] = useState(false);
+  const [showAdvancedUrls, setShowAdvancedUrls] = useState(
+    () => openAdvancedByDefault || hasCustomFlowUrls(config)
+  );
   const [isTesting, setIsTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [guideTab, setGuideTab] = useState<'sharepoint' | 'read' | 'write' | 'github'>('sharepoint');
+
+  useEffect(() => {
+    setDraft(config);
+  }, [config]);
+
+  useEffect(() => {
+    if (openAdvancedByDefault) {
+      setShowAdvancedUrls(true);
+    }
+  }, [openAdvancedByDefault]);
+
+  const defaultsConfigured = hasDefaultFlowUrls();
+  const customOverridesActive = hasCustomFlowUrls(draft);
 
   const copyText = async (key: string, text: string, label: string) => {
     try {
@@ -117,28 +151,35 @@ export function CloudSyncView({
 
   const handleConnectSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draft.readUrl.trim() || !draft.writeUrl.trim()) {
-      setTestResult({ ok: false, text: '請完整填寫「讀取流程網址」與「寫入流程網址」。' });
+    if (!draft.passcode.trim()) {
+      setTestResult({ ok: false, text: '請填寫「公司通行碼」。' });
+      return;
+    }
+
+    if (!hasEffectiveFlowUrls(draft)) {
+      setShowAdvancedUrls(true);
+      setTestResult({
+        ok: false,
+        text: '尚未設定讀取或寫入流程網址，請於系統預設常數（.env / cloudSync.ts）或下方「進階設定」中填入。',
+      });
       return;
     }
 
     setIsTesting(true);
     setTestResult(null);
     try {
-      const next: CloudSyncConfig = {
+      const next = normalizeCloudConfigForSave({
         ...draft,
-        readUrl: draft.readUrl.trim(),
-        writeUrl: draft.writeUrl.trim(),
         enabled: true,
-      };
+      });
       const remoteMeetings = await fetchCloudState(next);
-      await onSaveAndConnect(next);
+      onSaveAndConnect(next, remoteMeetings);
       setTestResult({
         ok: true,
-        text: `連線測試成功！已從公司 SharePoint 讀取 ${remoteMeetings.length} 場會議，多台平板同步已啟用。`,
+        text: `連線驗證成功！已從公司 SharePoint 讀取 ${remoteMeetings.length} 場會議，多台平板同步已啟用。`,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '連線失敗，請檢查流程網址與設定';
+      const msg = err instanceof Error ? err.message : '連線失敗，請檢查公司通行碼與流程網址設定';
       setTestResult({ ok: false, text: msg });
     } finally {
       setIsTesting(false);
@@ -146,8 +187,13 @@ export function CloudSyncView({
   };
 
   const handleCopyQuickLink = async () => {
-    if (!draft.readUrl.trim() || !draft.writeUrl.trim()) {
-      onNotify('請先填入讀取與寫入流程網址，才能產生平板快速設定連結', 'error');
+    if (!draft.passcode.trim()) {
+      onNotify('請先填入「公司通行碼」，才能產生平板快速連線網址', 'error');
+      return;
+    }
+    if (!hasEffectiveFlowUrls(draft)) {
+      setShowAdvancedUrls(true);
+      onNotify('尚未設定預設或自訂流程網址，請先完成流程網址配置', 'error');
       return;
     }
     const url = buildQuickConnectUrl({ ...draft, enabled: true });
@@ -164,7 +210,7 @@ export function CloudSyncView({
               公司 SharePoint 雲端同步設定（Power Automate）
             </h1>
             <p className="mt-1 text-xs text-slate-500">
-              設定僅儲存在目前裝置的瀏覽器本機空間，絕不會寫入 GitHub 公開原始碼；啟用後多台報到平板將自動同步簽到、請假與未到狀態。
+              讀取與寫入流程網址已整合為系統預設常數，一般使用只需輸入「公司通行碼」即可完成連線驗證；設定僅儲存在本機瀏覽器。
             </p>
           </div>
           <div className="text-right">
@@ -186,50 +232,36 @@ export function CloudSyncView({
         <form onSubmit={(e) => void handleConnectSubmit(e)} className="mt-5 space-y-4">
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <div>
-              <label htmlFor="read-flow-url" className="block text-xs font-medium text-slate-700">
-                1. 讀取流程 HTTP URL（Read Flow）
-              </label>
-              <input
-                id="read-flow-url"
-                type="url"
-                value={draft.readUrl}
-                onChange={(e) => setDraft((d) => ({ ...d, readUrl: e.target.value }))}
-                placeholder="https://prod-xx.eastasia.logic.azure.com:443/workflows/..."
-                className="mt-1.5 min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="write-flow-url" className="block text-xs font-medium text-slate-700">
-                2. 寫入流程 HTTP URL（Write Flow）
-              </label>
-              <input
-                id="write-flow-url"
-                type="url"
-                value={draft.writeUrl}
-                onChange={(e) => setDraft((d) => ({ ...d, writeUrl: e.target.value }))}
-                placeholder="https://prod-xx.eastasia.logic.azure.com:443/workflows/..."
-                className="mt-1.5 min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
-              />
-            </div>
-
-            <div>
               <label htmlFor="cloud-passcode" className="block text-xs font-medium text-slate-700">
-                3. 公司內部通行碼（與 Power Automate 條件一致）
+                1. 公司內部通行碼（驗證用請求參數）
               </label>
-              <input
-                id="cloud-passcode"
-                type="password"
-                value={draft.passcode}
-                onChange={(e) => setDraft((d) => ({ ...d, passcode: e.target.value }))}
-                placeholder="例如：CompanyCheckIn2026!"
-                className="mt-1.5 min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
-              />
+              <div className="relative mt-1.5">
+                <input
+                  id="cloud-passcode"
+                  type={showPasscode ? 'text' : 'password'}
+                  value={draft.passcode}
+                  onChange={(e) => setDraft((d) => ({ ...d, passcode: e.target.value }))}
+                  placeholder="例如：CompanyCheckIn2026!"
+                  className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-white py-2 pr-10 pl-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPasscode((v) => !v)}
+                  aria-label={showPasscode ? '隱藏通行碼' : '顯示通行碼'}
+                  className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-slate-600"
+                >
+                  {showPasscode ? (
+                    <EyeOff className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
             </div>
 
             <div>
               <label htmlFor="poll-interval" className="block text-xs font-medium text-slate-700">
-                4. 多台平板自動同步頻率
+                2. 多台平板自動同步頻率
               </label>
               <select
                 id="poll-interval"
@@ -240,11 +272,125 @@ export function CloudSyncView({
                 className="mt-1.5 min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#1e3a5f] focus:outline-none"
               >
                 <option value={4}>每 4 秒自動同步（現場高頻簽到推薦）</option>
+                <option value={5}>每 5 秒自動同步（系統預設）</option>
                 <option value={8}>每 8 秒自動同步（一般會議推薦）</option>
                 <option value={15}>每 15 秒自動同步（省電模式）</option>
                 <option value={0}>僅於操作後與手動按鈕同步</option>
               </select>
             </div>
+          </div>
+
+          {/* Collapsible Advanced Section: Inspect / Override Flow URLs */}
+          <div className="rounded-lg border border-slate-200 bg-slate-50/70">
+            <button
+              type="button"
+              onClick={() => setShowAdvancedUrls((v) => !v)}
+              aria-expanded={showAdvancedUrls}
+              className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-xs font-medium text-slate-700 transition-colors hover:text-slate-900"
+            >
+              <span className="inline-flex items-center gap-2">
+                {showAdvancedUrls ? (
+                  <ChevronDown className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                )}
+                <Settings2 className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                進階設定：檢視／覆寫流程 HTTP URL
+              </span>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                  customOverridesActive
+                    ? 'bg-blue-100 text-blue-800'
+                    : defaultsConfigured
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {customOverridesActive
+                  ? '已使用自訂覆寫網址'
+                  : defaultsConfigured
+                    ? '使用系統預設常數'
+                    : '尚未配置預設常數'}
+              </span>
+            </button>
+
+            {showAdvancedUrls && (
+              <div className="space-y-4 border-t border-slate-200 px-4 py-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] leading-relaxed text-slate-500">
+                  <p>
+                    欄位留空時會自動採用系統預設常數（<code className="font-mono">VITE_READ_FLOW_URL</code> /{' '}
+                    <code className="font-mono">VITE_WRITE_FLOW_URL</code> 或{' '}
+                    <code className="font-mono">src/utils/cloudSync.ts</code>）。僅需測試或臨時切換端點時再手動覆寫。
+                  </p>
+                  {customOverridesActive && (
+                    <button
+                      type="button"
+                      onClick={() => setDraft((d) => ({ ...d, readUrl: '', writeUrl: '' }))}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0"
+                    >
+                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                      還原預設常數
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="read-flow-url" className="block text-xs font-medium text-slate-700">
+                        讀取流程 HTTP URL（Read Flow）
+                      </label>
+                      <span
+                        className={`text-[11px] ${
+                          DEFAULT_READ_FLOW_URL ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {DEFAULT_READ_FLOW_URL ? '預設常數已設定' : '預設常數為空'}
+                      </span>
+                    </div>
+                    <input
+                      id="read-flow-url"
+                      type="url"
+                      value={draft.readUrl}
+                      onChange={(e) => setDraft((d) => ({ ...d, readUrl: e.target.value }))}
+                      placeholder={
+                        DEFAULT_READ_FLOW_URL
+                          ? `留空則使用預設：${DEFAULT_READ_FLOW_URL}`
+                          : 'https://prod-xx.eastasia.logic.azure.com:443/workflows/...'
+                      }
+                      className="mt-1.5 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="write-flow-url" className="block text-xs font-medium text-slate-700">
+                        寫入流程 HTTP URL（Write Flow）
+                      </label>
+                      <span
+                        className={`text-[11px] ${
+                          DEFAULT_WRITE_FLOW_URL ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {DEFAULT_WRITE_FLOW_URL ? '預設常數已設定' : '預設常數為空'}
+                      </span>
+                    </div>
+                    <input
+                      id="write-flow-url"
+                      type="url"
+                      value={draft.writeUrl}
+                      onChange={(e) => setDraft((d) => ({ ...d, writeUrl: e.target.value }))}
+                      placeholder={
+                        DEFAULT_WRITE_FLOW_URL
+                          ? `留空則使用預設：${DEFAULT_WRITE_FLOW_URL}`
+                          : 'https://prod-xx.eastasia.logic.azure.com:443/workflows/...'
+                      }
+                      className="mt-1.5 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {testResult && (
@@ -453,7 +599,7 @@ export function CloudSyncView({
                 ② 重新命名為 <code>取得項目_人員</code>，選取清單 <strong>Attendees</strong>（同樣開啟分頁上限 5000）。
               </li>
               <li>
-                最後加入 <strong>「回應 (Response)」</strong>：狀態碼填 <code>200</code>，本文貼入下方 JSON 即可存檔，複製產生的 <strong>HTTP URL</strong> 貼到上方「讀取流程網址」。
+                最後加入 <strong>「回應 (Response)」</strong>：狀態碼填 <code>200</code>，本文貼入下方 JSON 即可存檔，複製產生的 <strong>HTTP URL</strong> 設定至 <code>.env</code> 的 <code>VITE_READ_FLOW_URL</code>（或 <code>src/utils/cloudSync.ts</code> 預設常數）。
               </li>
             </ol>
 
@@ -526,7 +672,7 @@ export function CloudSyncView({
                 </ul>
               </li>
               <li>
-                存檔後複製 <strong>HTTP URL</strong> 貼到上方「寫入流程網址」即可測試連線！
+                存檔後複製 <strong>HTTP URL</strong> 設定至 <code>.env</code> 的 <code>VITE_WRITE_FLOW_URL</code>（或 <code>src/utils/cloudSync.ts</code> 預設常數），使用者開啟網站時僅需輸入「公司通行碼」即可完成連線！
               </li>
             </ol>
 
@@ -567,10 +713,10 @@ export function CloudSyncView({
                 在 GitHub 建立一個新的儲存庫（Repository），將本專案程式碼推送至 <code>main</code> 分支。
               </li>
               <li>
-                進入該儲存庫的 <strong>Settings → Pages</strong>，將 Build and deployment 的 Source 改選為 <strong>「GitHub Actions」</strong>。
+                進入該儲存庫的 <strong>Settings → Secrets and variables → Actions</strong>，新增 <code>VITE_READ_FLOW_URL</code> 與 <code>VITE_WRITE_FLOW_URL</code> 兩筆 Repository Secrets；再到 <strong>Settings → Pages</strong> 將 Source 改選為 <strong>「GitHub Actions」</strong>。
               </li>
               <li>
-                等待約 1 分鐘自動部署完成，開啟您的 <code>https://&lt;帳號&gt;.github.io/&lt;專案名&gt;/</code> 網址，進入「雲端連線」貼上 Power Automate 兩條網址與通行碼即可開始使用；其他報到平板只需打開您複製的「<strong>平板快速連線網址</strong>」即可 1 秒完成配對！
+                等待約 1 分鐘自動部署完成，開啟您的 <code>https://&lt;帳號&gt;.github.io/&lt;專案名&gt;/</code> 網址，首次開啟時只需輸入「<strong>公司通行碼</strong>」即可自動完成連線；其他報到平板也可直接打開「<strong>平板快速連線網址</strong>」免輸入通行碼 1 秒完成配對！
               </li>
             </ol>
           </div>

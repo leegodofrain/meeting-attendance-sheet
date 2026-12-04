@@ -59,6 +59,8 @@ export interface UnitAttendanceStat {
 
 export type WorkspaceTab = 'checkin' | 'setup' | 'export' | 'cloud';
 
+export type AppViewMode = 'admin' | 'self_checkin' | 'tablet_kiosk';
+
 export type CheckInFilter = 'all' | 'pending' | 'checked_in' | 'leave' | 'absent';
 
 export interface PenSettings {

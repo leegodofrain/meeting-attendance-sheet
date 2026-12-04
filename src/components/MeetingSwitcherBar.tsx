@@ -103,7 +103,7 @@ export function MeetingSwitcherBar({
             className="inline-flex min-h-[36px] items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-[#1e3a5f] whitespace-nowrap shrink-0"
           >
             <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
-            本機模式 · 設定 SharePoint 多機同步
+            本機模式 · 輸入公司通行碼連線
           </button>
         )}
       </div>
