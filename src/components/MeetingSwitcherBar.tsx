@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Cloud, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Cloud, Plus, QrCode, RefreshCw, Tablet, Trash2 } from 'lucide-react';
 import type { MeetingRecord } from '../types/meeting';
 import { ConfirmDialog } from './ConfirmDialog';
 
@@ -12,6 +12,8 @@ interface MeetingSwitcherBarProps {
   onSelectMeeting: (id: string) => void;
   onCreateMeeting: () => void;
   onDeleteMeeting: (id: string) => void;
+  onOpenMeetingQr: () => void;
+  onEnterTabletKiosk: () => void;
   onManualSync: () => void;
   onOpenCloudSettings: () => void;
 }
@@ -25,6 +27,8 @@ export function MeetingSwitcherBar({
   onSelectMeeting,
   onCreateMeeting,
   onDeleteMeeting,
+  onOpenMeetingQr,
+  onEnterTabletKiosk,
   onManualSync,
   onOpenCloudSettings,
 }: MeetingSwitcherBarProps) {
@@ -60,6 +64,24 @@ export function MeetingSwitcherBar({
         >
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           新建會議
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenMeetingQr}
+          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#1e3a5f]/30 bg-[#1e3a5f]/[0.05] px-3 py-1.5 text-xs font-semibold text-[#1e3a5f] transition-colors hover:bg-[#1e3a5f]/10 whitespace-nowrap shrink-0"
+        >
+          <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+          會議 QR Code
+        </button>
+
+        <button
+          type="button"
+          onClick={onEnterTabletKiosk}
+          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+        >
+          <Tablet className="h-3.5 w-3.5" aria-hidden="true" />
+          公用平板模式
         </button>
 
         {meetings.length > 1 && activeMeeting && (

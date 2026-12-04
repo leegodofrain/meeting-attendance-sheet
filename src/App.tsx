@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import type {
+  AppViewMode,
   AttendanceStatus,
   Attendee,
   CloudSyncConfig,
@@ -18,6 +19,7 @@ import {
   getEffectiveReadUrl,
   hasEffectiveFlowUrls,
   normalizeCloudConfigForSave,
+  parseMeetingShareHash,
   parseQuickConnectHash,
   syncDeleteAttendee,
   syncDeleteMeeting,
@@ -31,10 +33,14 @@ import { ReportExportView } from './components/ReportExportView';
 import { CloudSyncView } from './components/CloudSyncView';
 import { MeetingSwitcherBar } from './components/MeetingSwitcherBar';
 import { PasscodeInitModal } from './components/PasscodeInitModal';
+import { MeetingQrModal } from './components/MeetingQrModal';
+import { SelfCheckInView } from './components/SelfCheckInView';
+import { TabletKioskView } from './components/TabletKioskView';
 
 const STORAGE_KEY_V2 = 'huiqiantong_meetings_v2';
 const STORAGE_KEY_V1 = 'huiqiantong_meeting_checkin_v1';
 const CLOUD_CONFIG_KEY = 'huiqiantong_cloud_config_v1';
+const SESSION_MODE_KEY = 'huiqiantong_session_mode_v1';
 
 interface StoredV2State {
   meetings: MeetingRecord[];
@@ -115,17 +121,14 @@ function loadInitialLocalState(): StoredV2State {
   return { meetings: [demo], activeMeetingId: demo.id };
 }
 
-function loadInitialCloudConfig(): CloudSyncConfig {
-  try {
-    // Check if opened via iPad Quick-Connect URL hash (#connect=...)
-    const fromHash = parseQuickConnectHash(window.location.hash);
-    if (fromHash) {
-      localStorage.setItem(CLOUD_CONFIG_KEY, JSON.stringify(fromHash));
-      // Remove sensitive passcode hash from browser address bar
-      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-      return fromHash;
-    }
+interface InitialLaunchState {
+  cloudConfig: CloudSyncConfig;
+  viewMode: AppViewMode;
+  lockedMeetingId: string | null;
+}
 
+function loadSavedCloudConfig(): CloudSyncConfig {
+  try {
     const raw = localStorage.getItem(CLOUD_CONFIG_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<CloudSyncConfig>;
@@ -137,18 +140,113 @@ function loadInitialCloudConfig(): CloudSyncConfig {
   return DEFAULT_CLOUD_CONFIG;
 }
 
+function saveSessionMode(mode: AppViewMode, meetingId: string | null): void {
+  try {
+    if (mode === 'admin' || !meetingId) {
+      sessionStorage.removeItem(SESSION_MODE_KEY);
+    } else {
+      sessionStorage.setItem(SESSION_MODE_KEY, JSON.stringify({ mode, meetingId }));
+    }
+  } catch {
+    // Ignore sessionStorage errors
+  }
+}
+
+function loadInitialLaunchState(): InitialLaunchState {
+  const savedCloud = loadSavedCloudConfig();
+
+  try {
+    // 1. Check per-meeting QR check-in (#checkin=...) or public tablet kiosk (#kiosk=...)
+    const shareHash = parseMeetingShareHash(window.location.hash);
+    if (shareHash) {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+      saveSessionMode(shareHash.mode, shareHash.meetingId);
+
+      const mergedCloud = shareHash.cloudConfig
+        ? normalizeCloudConfigForSave({
+            ...savedCloud,
+            ...shareHash.cloudConfig,
+            readUrl: shareHash.cloudConfig.readUrl || savedCloud.readUrl,
+            writeUrl: shareHash.cloudConfig.writeUrl || savedCloud.writeUrl,
+            passcode: shareHash.cloudConfig.passcode || savedCloud.passcode,
+            enabled: Boolean(shareHash.cloudConfig.passcode || savedCloud.passcode),
+          })
+        : savedCloud;
+
+      if (shareHash.cloudConfig) {
+        localStorage.setItem(CLOUD_CONFIG_KEY, JSON.stringify(mergedCloud));
+      }
+
+      return {
+        cloudConfig: mergedCloud,
+        viewMode: shareHash.mode,
+        lockedMeetingId: shareHash.meetingId,
+      };
+    }
+
+    // 2. Check iPad Quick-Connect URL hash (#connect=...)
+    const fromHash = parseQuickConnectHash(window.location.hash);
+    if (fromHash) {
+      localStorage.setItem(CLOUD_CONFIG_KEY, JSON.stringify(fromHash));
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+      return {
+        cloudConfig: fromHash,
+        viewMode: 'admin',
+        lockedMeetingId: null,
+      };
+    }
+
+    // 3. Restore active self-check-in / kiosk session on page reload
+    const rawSession = sessionStorage.getItem(SESSION_MODE_KEY);
+    if (rawSession) {
+      const parsed = JSON.parse(rawSession) as { mode?: AppViewMode; meetingId?: string };
+      if (
+        (parsed.mode === 'self_checkin' || parsed.mode === 'tablet_kiosk') &&
+        parsed.meetingId
+      ) {
+        return {
+          cloudConfig: savedCloud,
+          viewMode: parsed.mode,
+          lockedMeetingId: parsed.meetingId,
+        };
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  return {
+    cloudConfig: savedCloud,
+    viewMode: 'admin',
+    lockedMeetingId: null,
+  };
+}
+
 export default function App() {
   const [initialLocal] = useState<StoredV2State>(() => loadInitialLocalState());
-  const [initialCloud] = useState<CloudSyncConfig>(() => loadInitialCloudConfig());
+  const [initialLaunch] = useState<InitialLaunchState>(() => loadInitialLaunchState());
   const [meetings, setMeetings] = useState<MeetingRecord[]>(initialLocal.meetings);
-  const [activeMeetingId, setActiveMeetingId] = useState<string>(initialLocal.activeMeetingId);
-  const [cloudConfig, setCloudConfig] = useState<CloudSyncConfig>(initialCloud);
+  const [activeMeetingId, setActiveMeetingId] = useState<string>(
+    initialLaunch.lockedMeetingId ?? initialLocal.activeMeetingId
+  );
+  const [cloudConfig, setCloudConfig] = useState<CloudSyncConfig>(initialLaunch.cloudConfig);
+  const [viewMode, setViewMode] = useState<AppViewMode>(initialLaunch.viewMode);
+  const [lockedMeetingId, setLockedMeetingId] = useState<string | null>(
+    initialLaunch.lockedMeetingId
+  );
 
   const [showPasscodeModal, setShowPasscodeModal] = useState<boolean>(
-    () => !initialCloud.enabled || !initialCloud.passcode.trim() || !hasEffectiveFlowUrls(initialCloud)
+    () =>
+      !initialLaunch.cloudConfig.enabled ||
+      !initialLaunch.cloudConfig.passcode.trim() ||
+      !hasEffectiveFlowUrls(initialLaunch.cloudConfig)
   );
   const [passcodeModalError, setPasscodeModalError] = useState<string | null>(null);
   const [openCloudAdvanced, setOpenCloudAdvanced] = useState(false);
+  const [showQrModal, setShowQrModal] = useState(false);
+  const [hasCompletedInitialPull, setHasCompletedInitialPull] = useState<boolean>(
+    () => !initialLaunch.cloudConfig.enabled
+  );
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('checkin');
   const [isHeaderExporting, setIsHeaderExporting] = useState(false);
@@ -197,36 +295,52 @@ export default function App() {
     return meetings.find((m) => m.id === activeMeetingId) ?? meetings[0];
   }, [meetings, activeMeetingId]);
 
+  const lockedMeeting = useMemo(() => {
+    if (!lockedMeetingId) return activeMeeting;
+    return meetings.find((m) => m.id === lockedMeetingId) ?? null;
+  }, [meetings, lockedMeetingId, activeMeeting]);
+
   const meeting = activeMeeting.info;
   const attendees = activeMeeting.attendees;
   const stats = useMemo(() => computeAttendanceStats(attendees), [attendees]);
+  const lockedStats = useMemo(
+    () => computeAttendanceStats(lockedMeeting?.attendees ?? []),
+    [lockedMeeting]
+  );
 
-  const applyRemoteMeetings = useCallback((remote: MeetingRecord[]) => {
-    if (remote.length > 0) {
-      setMeetings(remote);
-      setActiveMeetingId((prevId) =>
-        remote.some((m) => m.id === prevId) ? prevId : remote[0].id
-      );
-    } else {
-      // Remote SharePoint Lists are currently empty; initialize a blank meeting ready to create
-      const blank: MeetingRecord = {
-        id: generateId('mtg'),
-        info: {
-          title: '新會議',
-          date: todayIsoDate(),
-          time: '14:00 - 16:00',
-          location: '',
-          host: '',
-          organizer: '',
-          notes: '',
-        },
-        attendees: [],
-      };
-      setMeetings([blank]);
-      setActiveMeetingId(blank.id);
-    }
-    setLastSyncedAt(formatClockNow());
-  }, []);
+  const applyRemoteMeetings = useCallback(
+    (remote: MeetingRecord[]) => {
+      if (remote.length > 0) {
+        setMeetings(remote);
+        setActiveMeetingId((prevId) => {
+          if (lockedMeetingId && remote.some((m) => m.id === lockedMeetingId)) {
+            return lockedMeetingId;
+          }
+          return remote.some((m) => m.id === prevId) ? prevId : remote[0].id;
+        });
+      } else {
+        // Remote SharePoint Lists are currently empty; initialize a blank meeting ready to create
+        const blank: MeetingRecord = {
+          id: generateId('mtg'),
+          info: {
+            title: '新會議',
+            date: todayIsoDate(),
+            time: '14:00 - 16:00',
+            location: '',
+            host: '',
+            organizer: '',
+            notes: '',
+          },
+          attendees: [],
+        };
+        setMeetings([blank]);
+        setActiveMeetingId(blank.id);
+      }
+      setLastSyncedAt(formatClockNow());
+      setHasCompletedInitialPull(true);
+    },
+    [lockedMeetingId]
+  );
 
   const handleCloudAuthFailure = useCallback((err: CloudAuthError) => {
     setCloudConfig((prev) => ({ ...prev, enabled: false }));
@@ -264,6 +378,7 @@ export default function App() {
       } finally {
         isSyncingRef.current = false;
         setIsSyncing(false);
+        setHasCompletedInitialPull(true);
       }
     },
     [applyRemoteMeetings, handleCloudAuthFailure, notify]
@@ -288,18 +403,23 @@ export default function App() {
     return () => window.clearInterval(interval);
   }, [cloudConfig, pullFromCloud]);
 
+  const mutateMeetingById = useCallback(
+    (meetingId: string, updater: (current: MeetingRecord) => MeetingRecord) => {
+      setMeetings((prev) => prev.map((m) => (m.id === meetingId ? updater(m) : m)));
+    },
+    []
+  );
+
   const mutateActiveMeeting = useCallback(
     (updater: (current: MeetingRecord) => MeetingRecord) => {
-      setMeetings((prev) =>
-        prev.map((m) => (m.id === activeMeeting.id ? updater(m) : m))
-      );
+      mutateMeetingById(activeMeeting.id, updater);
     },
-    [activeMeeting.id]
+    [activeMeeting.id, mutateMeetingById]
   );
 
   const pushAttendeeToCloud = useCallback(
-    async (meetingCode: string, updatedAttendee: Attendee) => {
-      if (!cloudConfig.enabled) return;
+    async (meetingCode: string, updatedAttendee: Attendee): Promise<boolean> => {
+      if (!cloudConfig.enabled) return true;
       try {
         const spItemId = await syncUpsertAttendee(cloudConfig, meetingCode, updatedAttendee);
         if (spItemId !== undefined && updatedAttendee.spItemId !== spItemId) {
@@ -317,8 +437,10 @@ export default function App() {
           );
         }
         setLastSyncedAt(formatClockNow());
+        return true;
       } catch (err) {
         handleCloudWriteError(err, '寫入 SharePoint 失敗');
+        return false;
       }
     },
     [cloudConfig, handleCloudWriteError]
@@ -408,11 +530,16 @@ export default function App() {
     [cloudConfig, handleCloudWriteError, meetings, notify]
   );
 
-  const handleCompleteCheckIn = useCallback(
-    (attendeeId: string, signatureDataUrl: string) => {
+  const handleCompleteCheckInForMeeting = useCallback(
+    async (
+      targetMeeting: MeetingRecord | null,
+      attendeeId: string,
+      signatureDataUrl: string
+    ): Promise<boolean> => {
+      if (!targetMeeting) return false;
       const timestamp = formatNowTimestamp();
-      const target = activeMeeting.attendees.find((a) => a.id === attendeeId);
-      if (!target) return;
+      const target = targetMeeting.attendees.find((a) => a.id === attendeeId);
+      if (!target) return false;
 
       const updated: Attendee = {
         ...target,
@@ -423,14 +550,24 @@ export default function App() {
         signatureDataUrl,
       };
 
-      mutateActiveMeeting((m) => ({
+      mutateMeetingById(targetMeeting.id, (m) => ({
         ...m,
         attendees: m.attendees.map((a) => (a.id === attendeeId ? updated : a)),
       }));
-      notify(`${target.name} 已完成簽名報到`);
-      void pushAttendeeToCloud(activeMeeting.id, updated);
+      const ok = await pushAttendeeToCloud(targetMeeting.id, updated);
+      if (ok) {
+        notify(`${target.name} 已完成簽名報到`);
+      }
+      return ok;
     },
-    [activeMeeting, mutateActiveMeeting, notify, pushAttendeeToCloud]
+    [mutateMeetingById, notify, pushAttendeeToCloud]
+  );
+
+  const handleCompleteCheckIn = useCallback(
+    (attendeeId: string, signatureDataUrl: string) => {
+      void handleCompleteCheckInForMeeting(activeMeeting, attendeeId, signatureDataUrl);
+    },
+    [activeMeeting, handleCompleteCheckInForMeeting]
   );
 
   const handleMarkStatus = useCallback(
@@ -506,9 +643,10 @@ export default function App() {
     [activeMeeting, mutateActiveMeeting, notify, pushAttendeeToCloud]
   );
 
-  const handleAddWalkIn = useCallback(
-    (name: string, unit: string, title?: string): string => {
+  const handleAddWalkInForMeeting = useCallback(
+    (targetMeeting: MeetingRecord | null, name: string, unit: string, title?: string): string => {
       const id = generateId('att');
+      if (!targetMeeting) return id;
       const newPerson: Attendee = {
         id,
         name,
@@ -518,15 +656,22 @@ export default function App() {
         status: 'pending',
         isWalkIn: true,
       };
-      mutateActiveMeeting((m) => ({
+      mutateMeetingById(targetMeeting.id, (m) => ({
         ...m,
         attendees: [...m.attendees, newPerson],
       }));
-      notify(`已現場補登「${name}」，請於右側手寫簽名`);
-      void pushAttendeeToCloud(activeMeeting.id, newPerson);
+      notify(`已現場補登「${name}」，請繼續手寫簽名`);
+      void pushAttendeeToCloud(targetMeeting.id, newPerson);
       return id;
     },
-    [activeMeeting.id, mutateActiveMeeting, notify, pushAttendeeToCloud]
+    [mutateMeetingById, notify, pushAttendeeToCloud]
+  );
+
+  const handleAddWalkIn = useCallback(
+    (name: string, unit: string, title?: string): string => {
+      return handleAddWalkInForMeeting(activeMeeting, name, unit, title);
+    },
+    [activeMeeting, handleAddWalkInForMeeting]
   );
 
   const handleImportRoster = useCallback(
@@ -700,6 +845,129 @@ export default function App() {
     }
   };
 
+  const handleExitSpecialMode = useCallback(() => {
+    saveSessionMode('admin', null);
+    setLockedMeetingId(null);
+    setViewMode('admin');
+    setShowQrModal(false);
+  }, []);
+
+  const isInitialCloudLoading = cloudConfig.enabled && !hasCompletedInitialPull;
+
+  const sharedOverlays = (
+    <>
+      <PasscodeInitModal
+        open={showPasscodeModal}
+        config={cloudConfig}
+        initialError={passcodeModalError}
+        onConnected={handleSaveAndConnectCloud}
+        onUseLocalMode={() => {
+          setShowPasscodeModal(false);
+          setPasscodeModalError(null);
+        }}
+        onOpenAdvancedSettings={() => {
+          setShowPasscodeModal(false);
+          setPasscodeModalError(null);
+          handleExitSpecialMode();
+          setOpenCloudAdvanced(true);
+          setActiveTab('cloud');
+        }}
+      />
+
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="no-print fixed right-5 bottom-5 z-50 flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-900 px-4 py-3 text-xs font-medium text-white shadow-lg"
+        >
+          {toast.type === 'error' ? (
+            <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
+          ) : (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+          )}
+          <span>{toast.message}</span>
+        </div>
+      )}
+    </>
+  );
+
+  // Mode 1: Dedicated Mobile QR Self-Check-In View
+  if (viewMode === 'self_checkin') {
+    return (
+      <>
+        <SelfCheckInView
+          meeting={lockedMeeting}
+          targetMeetingId={lockedMeetingId ?? activeMeeting.id}
+          cloudEnabled={cloudConfig.enabled}
+          isSyncing={isSyncing}
+          isInitialLoading={isInitialCloudLoading}
+          lastSyncedAt={lastSyncedAt}
+          onCompleteCheckIn={(attendeeId, signatureDataUrl) =>
+            handleCompleteCheckInForMeeting(lockedMeeting, attendeeId, signatureDataUrl)
+          }
+          onAddWalkIn={(name, unit, title) =>
+            handleAddWalkInForMeeting(lockedMeeting, name, unit, title)
+          }
+          onManualSync={() => void pullFromCloud(cloudConfig, false)}
+          onOpenPasscodeModal={() => {
+            setPasscodeModalError(null);
+            setShowPasscodeModal(true);
+          }}
+          onExitToAdmin={handleExitSpecialMode}
+        />
+        {sharedOverlays}
+      </>
+    );
+  }
+
+  // Mode 2: Dedicated Public Tablet Kiosk View
+  if (viewMode === 'tablet_kiosk') {
+    return (
+      <>
+        <TabletKioskView
+          meeting={lockedMeeting}
+          targetMeetingId={lockedMeetingId ?? activeMeeting.id}
+          stats={lockedStats}
+          cloudEnabled={cloudConfig.enabled}
+          isSyncing={isSyncing}
+          isInitialLoading={isInitialCloudLoading}
+          lastSyncedAt={lastSyncedAt}
+          onCompleteCheckIn={(attendeeId, signatureDataUrl) =>
+            handleCompleteCheckInForMeeting(lockedMeeting, attendeeId, signatureDataUrl)
+          }
+          onAddWalkIn={(name, unit, title) =>
+            handleAddWalkInForMeeting(lockedMeeting, name, unit, title)
+          }
+          onManualSync={() => void pullFromCloud(cloudConfig, false)}
+          onOpenQrModal={() => setShowQrModal(true)}
+          onOpenPasscodeModal={() => {
+            setPasscodeModalError(null);
+            setShowPasscodeModal(true);
+          }}
+          onExitKiosk={handleExitSpecialMode}
+        />
+
+        {lockedMeeting && (
+          <MeetingQrModal
+            open={showQrModal}
+            meeting={lockedMeeting}
+            cloudConfig={cloudConfig}
+            initialMode="self_checkin"
+            hideModeSwitch
+            onClose={() => setShowQrModal(false)}
+            onOpenCloudSettings={() => {
+              setPasscodeModalError(null);
+              setShowPasscodeModal(true);
+            }}
+            onNotify={notify}
+          />
+        )}
+
+        {sharedOverlays}
+      </>
+    );
+  }
+
   const navItems: Array<{ id: WorkspaceTab; label: string }> = [
     { id: 'checkin', label: '現場簽到' },
     { id: 'setup', label: '會議與名單設定' },
@@ -798,6 +1066,12 @@ export default function App() {
             onSelectMeeting={setActiveMeetingId}
             onCreateMeeting={handleCreateMeeting}
             onDeleteMeeting={handleDeleteMeeting}
+            onOpenMeetingQr={() => setShowQrModal(true)}
+            onEnterTabletKiosk={() => {
+              saveSessionMode('tablet_kiosk', activeMeeting.id);
+              setLockedMeetingId(activeMeeting.id);
+              setViewMode('tablet_kiosk');
+            }}
             onManualSync={() => void pullFromCloud(cloudConfig, false)}
             onOpenCloudSettings={() => {
               setPasscodeModalError(null);
@@ -856,38 +1130,24 @@ export default function App() {
         )}
       </main>
 
-      <PasscodeInitModal
-        open={showPasscodeModal}
-        config={cloudConfig}
-        initialError={passcodeModalError}
-        onConnected={handleSaveAndConnectCloud}
-        onUseLocalMode={() => {
-          setShowPasscodeModal(false);
-          setPasscodeModalError(null);
+      <MeetingQrModal
+        open={showQrModal}
+        meeting={activeMeeting}
+        cloudConfig={cloudConfig}
+        onClose={() => setShowQrModal(false)}
+        onEnterTabletKiosk={() => {
+          saveSessionMode('tablet_kiosk', activeMeeting.id);
+          setLockedMeetingId(activeMeeting.id);
+          setViewMode('tablet_kiosk');
         }}
-        onOpenAdvancedSettings={() => {
-          setShowPasscodeModal(false);
+        onOpenCloudSettings={() => {
           setPasscodeModalError(null);
-          setOpenCloudAdvanced(true);
-          setActiveTab('cloud');
+          setShowPasscodeModal(true);
         }}
+        onNotify={notify}
       />
 
-      {/* Subtle Toast Notification */}
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="no-print fixed right-5 bottom-5 z-50 flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-900 px-4 py-3 text-xs font-medium text-white shadow-lg"
-        >
-          {toast.type === 'error' ? (
-            <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
-          ) : (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
-          )}
-          <span>{toast.message}</span>
-        </div>
-      )}
+      {sharedOverlays}
     </div>
   );
 }
