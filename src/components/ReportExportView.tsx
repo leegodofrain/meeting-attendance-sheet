@@ -332,7 +332,16 @@ export function ReportExportView({
                           {person.unit}
                         </td>
                         <td className="border border-slate-300 px-3 py-2">
-                          <div className="text-sm font-semibold text-slate-900">{person.name}</div>
+                          <div className="flex flex-wrap items-baseline gap-x-1.5">
+                            <span className="text-sm font-semibold text-slate-900">
+                              {person.name}
+                            </span>
+                            {person.employeeId && (
+                              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                                {person.employeeId}
+                              </span>
+                            )}
+                          </div>
                           {person.title && (
                             <div className="text-[11px] text-slate-500">{person.title}</div>
                           )}

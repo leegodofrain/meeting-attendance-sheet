@@ -101,6 +101,7 @@ type SelfFilter = 'all' | 'pending' | 'checked_in';
 type MobileSectionTab = 'checkin' | 'docs';
 
 interface CheckInReceipt {
+  employeeId?: string;
   name: string;
   unit: string;
   title?: string;
@@ -188,7 +189,11 @@ export function SelfCheckInView({
     return attendees.filter((a) => {
       if (getAttendeeStatus(a) !== 'checked_in') return false;
       if (!q) return true;
-      return a.name.toLowerCase().includes(q) || a.unit.toLowerCase().includes(q);
+      return (
+        a.name.toLowerCase().includes(q) ||
+        (a.employeeId?.toLowerCase().includes(q) ?? false) ||
+        a.unit.toLowerCase().includes(q)
+      );
     });
   }, [attendees, unlockSearch]);
 
@@ -238,6 +243,7 @@ export function SelfCheckInView({
       if (!q) return true;
       return (
         a.name.toLowerCase().includes(q) ||
+        (a.employeeId?.toLowerCase().includes(q) ?? false) ||
         a.unit.toLowerCase().includes(q) ||
         (a.title?.toLowerCase().includes(q) ?? false)
       );
@@ -287,6 +293,7 @@ export function SelfCheckInView({
         setVerifiedReader(reader);
 
         setReceipt({
+          employeeId: selectedAttendee.employeeId,
           name: selectedAttendee.name,
           unit: selectedAttendee.unit,
           title: selectedAttendee.title,
@@ -689,7 +696,14 @@ export function SelfCheckInView({
             <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-left text-xs">
               <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
                 <span className="text-slate-500">報到人員</span>
-                <span className="text-sm font-bold text-slate-900">{receipt.name}</span>
+                <span className="text-sm font-bold text-slate-900">
+                  {receipt.name}
+                  {receipt.employeeId ? (
+                    <span className="ml-1.5 font-mono text-xs font-medium text-slate-500">
+                      ({receipt.employeeId})
+                    </span>
+                  ) : null}
+                </span>
               </div>
               {receipt.proxyName && (
                 <div className="mt-2.5 flex items-center justify-between gap-2">
@@ -803,6 +817,11 @@ export function SelfCheckInView({
                   <div>
                     <h1 className="text-2xl font-bold tracking-tight text-slate-900">
                       {selectedAttendee.name}
+                      {selectedAttendee.employeeId && (
+                        <span className="ml-2 font-mono text-sm font-medium text-slate-400">
+                          {selectedAttendee.employeeId}
+                        </span>
+                      )}
                     </h1>
                     <p className="mt-0.5 text-sm text-slate-600">
                       {selectedAttendee.unit}
@@ -1002,7 +1021,7 @@ export function SelfCheckInView({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="搜尋您的姓名或單位…"
+                    placeholder="搜尋您的姓名、員工編號或單位…"
                     className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-slate-50 py-2.5 pl-10 pr-9 text-base text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:bg-white focus:outline-none"
                   />
                   {searchQuery && (
@@ -1131,6 +1150,11 @@ export function SelfCheckInView({
                             <span className="truncate text-base font-semibold text-slate-900">
                               {person.name}
                             </span>
+                            {person.employeeId && (
+                              <span className="shrink-0 font-mono text-[11px] text-slate-400 tabular-nums">
+                                {person.employeeId}
+                              </span>
+                            )}
                             {person.title && (
                               <span className="truncate text-xs text-slate-500">{person.title}</span>
                             )}

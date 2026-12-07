@@ -19,6 +19,7 @@ export interface ProxyCheckInInfo {
 export interface Attendee {
   id: string;
   spItemId?: number; // SharePoint List Item numeric ID for direct updates
+  employeeId?: string; // Optional employee / staff ID (員工編號)
   name: string;
   unit: string;
   title?: string;

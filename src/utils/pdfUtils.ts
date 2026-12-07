@@ -412,15 +412,18 @@ export async function generateAttendancePDF(
       }
       colX += COLUMNS[1].widthMm;
 
-      // Col 2: Name (+ Title or Proxy)
+      // Col 2: Name (+ EmployeeId / Title / Proxy)
       const attStatus = getAttendeeStatus(attendee);
       const hasProxy = attStatus === 'checked_in' && Boolean(attendee.proxyName?.trim());
+      const nameDisplay = attendee.employeeId
+        ? `${attendee.name} (${attendee.employeeId})`
+        : attendee.name;
       ctx.textAlign = 'left';
       if (hasProxy) {
         ctx.fillStyle = '#0f172a';
         ctx.font = `600 ${mm(3.15)}px ${FONT_FAMILY}`;
         ctx.fillText(
-          wrapText(ctx, attendee.name, mm(COLUMNS[2].widthMm - 6), 1)[0],
+          wrapText(ctx, nameDisplay, mm(COLUMNS[2].widthMm - 6), 1)[0],
           mm(colX + 3),
           mm(centerY - 2.3)
         );
@@ -437,14 +440,14 @@ export async function generateAttendancePDF(
       } else if (attendee.title) {
         ctx.fillStyle = '#0f172a';
         ctx.font = `600 ${mm(3.2)}px ${FONT_FAMILY}`;
-        ctx.fillText(wrapText(ctx, attendee.name, mm(COLUMNS[2].widthMm - 6), 1)[0], mm(colX + 3), mm(centerY - 2.2));
+        ctx.fillText(wrapText(ctx, nameDisplay, mm(COLUMNS[2].widthMm - 6), 1)[0], mm(colX + 3), mm(centerY - 2.2));
         ctx.fillStyle = '#64748b';
         ctx.font = `400 ${mm(2.5)}px ${FONT_FAMILY}`;
         ctx.fillText(wrapText(ctx, attendee.title, mm(COLUMNS[2].widthMm - 6), 1)[0], mm(colX + 3), mm(centerY + 2.4));
       } else {
         ctx.fillStyle = '#0f172a';
         ctx.font = `600 ${mm(3.3)}px ${FONT_FAMILY}`;
-        ctx.fillText(wrapText(ctx, attendee.name, mm(COLUMNS[2].widthMm - 6), 1)[0], mm(colX + 3), mm(centerY));
+        ctx.fillText(wrapText(ctx, nameDisplay, mm(COLUMNS[2].widthMm - 6), 1)[0], mm(colX + 3), mm(centerY));
       }
       colX += COLUMNS[2].widthMm;
 

@@ -39,14 +39,26 @@ interface SetupViewProps {
   docAccess: MeetingDocAccessPolicy;
   onUpdateMeeting: (meeting: MeetingInfo) => void;
   onImportRoster: (
-    rows: Array<{ name: string; unit: string; title?: string; mealPreference?: string }>,
+    rows: Array<{
+      name: string;
+      employeeId?: string;
+      unit: string;
+      title?: string;
+      mealPreference?: string;
+    }>,
     mode: 'replace' | 'append',
     importedMeeting?: Partial<MeetingInfo>
   ) => void;
-  onAddAttendee: (name: string, unit: string, title?: string, mealPreference?: string) => void;
+  onAddAttendee: (
+    name: string,
+    unit: string,
+    title?: string,
+    mealPreference?: string,
+    employeeId?: string
+  ) => void;
   onUpdateAttendee: (
     id: string,
-    patch: Partial<Pick<Attendee, 'name' | 'unit' | 'title' | 'mealPreference'>>
+    patch: Partial<Pick<Attendee, 'employeeId' | 'name' | 'unit' | 'title' | 'mealPreference'>>
   ) => void;
   onDeleteAttendee: (id: string) => void;
   onUploadDocument: (file: File) => Promise<void>;
@@ -89,13 +101,20 @@ export function SetupView({
 
   // Quick manual add
   const [newName, setNewName] = useState('');
+  const [newEmployeeId, setNewEmployeeId] = useState('');
   const [newUnit, setNewUnit] = useState('');
   const [newTitle, setNewTitle] = useState('');
   const [newMeal, setNewMeal] = useState('');
 
   // Inline editing state
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editDraft, setEditDraft] = useState({ name: '', unit: '', title: '', mealPreference: '' });
+  const [editDraft, setEditDraft] = useState({
+    employeeId: '',
+    name: '',
+    unit: '',
+    title: '',
+    mealPreference: '',
+  });
 
   const mealStats = useMemo(() => computeMealStats(attendees), [attendees]);
 
@@ -161,8 +180,15 @@ export function SetupView({
     const name = newName.trim();
     const unit = newUnit.trim();
     if (!name || !unit) return;
-    onAddAttendee(name, unit, newTitle.trim() || undefined, newMeal.trim() || undefined);
+    onAddAttendee(
+      name,
+      unit,
+      newTitle.trim() || undefined,
+      newMeal.trim() || undefined,
+      newEmployeeId.trim() || undefined
+    );
     setNewName('');
+    setNewEmployeeId('');
     setNewUnit('');
     setNewTitle('');
     setNewMeal('');
@@ -172,6 +198,7 @@ export function SetupView({
   const startEdit = (att: Attendee) => {
     setEditingId(att.id);
     setEditDraft({
+      employeeId: att.employeeId ?? '',
       name: att.name,
       unit: att.unit,
       title: att.title ?? '',
@@ -183,6 +210,7 @@ export function SetupView({
     if (!editingId) return;
     if (!editDraft.name.trim() || !editDraft.unit.trim()) return;
     onUpdateAttendee(editingId, {
+      employeeId: editDraft.employeeId.trim() || undefined,
       name: editDraft.name.trim(),
       unit: editDraft.unit.trim(),
       title: editDraft.title.trim() || undefined,
@@ -640,7 +668,7 @@ export function SetupView({
               與會人員名單匯入與管理
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              支援直接匯入 Excel（.xlsx）或 CSV 檔案（單檔上限 10 MB，含「姓名」、「單位」、「職稱」欄位），亦可批次貼上或逐筆編輯。
+              支援直接匯入 Excel（.xlsx）或 CSV 檔案（單檔上限 10 MB，含「姓名」、「員工編號」、「單位」、「職稱」、「餐點」欄位），亦可批次貼上或逐筆編輯。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -749,14 +777,14 @@ export function SetupView({
         {showBulkPaste && (
           <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
             <label htmlFor="bulk-paste-input" className="block text-xs font-medium text-slate-700">
-              批次貼上名單（每行一位，以逗號、斜線或 Tab 分隔：姓名, 單位, 職稱, 餐點）
+              批次貼上名單（每行一位，以逗號、斜線或 Tab 分隔：姓名, 員工編號, 單位, 職稱, 餐點）
             </label>
             <textarea
               id="bulk-paste-input"
               rows={5}
               value={bulkText}
               onChange={(e) => setBulkText(e.target.value)}
-              placeholder={`王小明, 資訊發展局, 資深工程師, 葷食\n林美華, 企劃處, 專員, 素食\n陳志強, 財務室`}
+              placeholder={`王小明, A01024, 資訊發展局, 資深工程師, 葷食\n林美華, A01088, 企劃處, 專員, 素食\n陳志強, 財務室`}
               className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-3 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
             />
             <div className="mt-3 flex items-center justify-end gap-2">
@@ -787,7 +815,7 @@ export function SetupView({
 
         <form
           onSubmit={handleManualAdd}
-          className="mt-5 flex flex-col gap-2.5 border-t border-slate-200 pt-5 sm:flex-row sm:items-center"
+          className="mt-5 flex flex-col gap-2.5 border-t border-slate-200 pt-5 lg:flex-row lg:items-center"
         >
           <input
             type="text"
@@ -799,11 +827,18 @@ export function SetupView({
           />
           <input
             type="text"
+            value={newEmployeeId}
+            onChange={(e) => setNewEmployeeId(e.target.value)}
+            placeholder="員工編號（選填）"
+            className="min-h-[40px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
+          />
+          <input
+            type="text"
             required
             value={newUnit}
             onChange={(e) => setNewUnit(e.target.value)}
             placeholder="單位 *"
-            className="min-h-[40px] flex-[1.3] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
+            className="min-h-[40px] flex-[1.2] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
           />
           <input
             type="text"
@@ -860,6 +895,7 @@ export function SetupView({
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                 <th scope="col" className="w-14 px-4 py-3 text-center">序號</th>
+                <th scope="col" className="px-4 py-3">員工編號</th>
                 <th scope="col" className="px-4 py-3">單位</th>
                 <th scope="col" className="px-4 py-3">姓名</th>
                 <th scope="col" className="px-4 py-3">職稱</th>
@@ -871,7 +907,7 @@ export function SetupView({
             <tbody className="divide-y divide-slate-100">
               {attendees.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-12 text-center text-sm text-slate-500">
+                  <td colSpan={8} className="px-4 py-12 text-center text-sm text-slate-500">
                     目前名單為空，請上傳 Excel / CSV 檔案或於上方手動新增與會人員。
                   </td>
                 </tr>
@@ -882,6 +918,21 @@ export function SetupView({
                     <tr key={att.id} className="hover:bg-slate-50/70">
                       <td className="px-4 py-3 text-center font-mono text-xs text-slate-400 tabular-nums">
                         {String(index + 1).padStart(2, '0')}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs text-slate-600 tabular-nums">
+                        {isEditing ? (
+                          <input
+                            type="text"
+                            value={editDraft.employeeId}
+                            onChange={(e) =>
+                              setEditDraft((d) => ({ ...d, employeeId: e.target.value }))
+                            }
+                            placeholder="員工編號"
+                            className="min-h-[34px] w-full min-w-[92px] rounded border border-slate-300 px-2.5 py-1 font-mono text-xs focus:border-[#1e3a5f] focus:outline-none"
+                          />
+                        ) : (
+                          att.employeeId || '—'
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         {isEditing ? (

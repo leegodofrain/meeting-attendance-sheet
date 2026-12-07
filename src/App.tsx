@@ -1009,6 +1009,7 @@ export default function App() {
 
       const clonedAttendees: Attendee[] = sourceRoster.map((a) => ({
         id: generateId('att'),
+        employeeId: a.employeeId,
         name: a.name,
         unit: a.unit,
         title: a.title,
@@ -1231,7 +1232,13 @@ export default function App() {
 
   const handleImportRoster = useCallback(
     (
-      rows: Array<{ name: string; unit: string; title?: string; mealPreference?: string }>,
+      rows: Array<{
+        name: string;
+        employeeId?: string;
+        unit: string;
+        title?: string;
+        mealPreference?: string;
+      }>,
       mode: 'replace' | 'append',
       importedMeeting?: Partial<MeetingInfo>
     ) => {
@@ -1241,6 +1248,7 @@ export default function App() {
 
       const mapped: Attendee[] = rows.map((r) => ({
         id: generateId('att'),
+        employeeId: r.employeeId,
         name: r.name,
         unit: r.unit,
         title: r.title,
@@ -1281,9 +1289,16 @@ export default function App() {
   );
 
   const handleAddAttendee = useCallback(
-    (name: string, unit: string, title?: string, mealPreference?: string) => {
+    (
+      name: string,
+      unit: string,
+      title?: string,
+      mealPreference?: string,
+      employeeId?: string
+    ) => {
       const newPerson: Attendee = {
         id: generateId('att'),
+        employeeId,
         name,
         unit,
         title,
@@ -1303,7 +1318,7 @@ export default function App() {
   const handleUpdateAttendee = useCallback(
     (
       id: string,
-      patch: Partial<Pick<Attendee, 'name' | 'unit' | 'title' | 'mealPreference'>>
+      patch: Partial<Pick<Attendee, 'employeeId' | 'name' | 'unit' | 'title' | 'mealPreference'>>
     ) => {
       const target = activeMeeting.attendees.find((a) => a.id === id);
       if (!target) return;

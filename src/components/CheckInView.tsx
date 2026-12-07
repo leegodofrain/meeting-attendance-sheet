@@ -146,6 +146,7 @@ export function CheckInView({
       if (!q) return true;
       return (
         a.name.toLowerCase().includes(q) ||
+        (a.employeeId?.toLowerCase().includes(q) ?? false) ||
         a.unit.toLowerCase().includes(q) ||
         (a.title?.toLowerCase().includes(q) ?? false) ||
         (a.proxyName?.toLowerCase().includes(q) ?? false) ||
@@ -464,7 +465,7 @@ export function CheckInView({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="搜尋姓名、單位或職稱…"
+                placeholder="搜尋姓名、員工編號、單位或職稱…"
                 className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-8 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-[#1e3a5f] focus:bg-white focus:outline-none"
               />
               {searchQuery && (
@@ -562,6 +563,11 @@ export function CheckInView({
                           >
                             {person.name}
                           </span>
+                          {person.employeeId && (
+                            <span className="shrink-0 font-mono text-[11px] text-slate-400 tabular-nums">
+                              {person.employeeId}
+                            </span>
+                          )}
                           {person.title && (
                             <span className="truncate text-xs text-slate-500">{person.title}</span>
                           )}
@@ -651,6 +657,7 @@ export function CheckInView({
                       {selectedAttendee.name}
                     </h2>
                     <span className="text-sm font-medium text-slate-600">
+                      {selectedAttendee.employeeId ? `${selectedAttendee.employeeId} · ` : ''}
                       {selectedAttendee.unit}
                       {selectedAttendee.title ? ` · ${selectedAttendee.title}` : ''}
                     </span>

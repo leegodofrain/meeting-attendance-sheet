@@ -318,12 +318,20 @@ export async function fetchCloudState(config: CloudSyncConfig): Promise<MeetingR
     let proxyName = readStr(row, 'ProxyName', 'proxyName').trim();
     let proxyTitle = readStr(row, 'ProxyTitle', 'proxyTitle').trim();
     let mealPreference = readStr(row, 'MealPreference', 'mealPreference').trim();
+    let employeeId = readStr(row, 'EmployeeId', 'employeeId', 'EmpId').trim();
 
     // Zero-schema-change fallback: extract meal tag appended to StatusNote
     const mealMatch = statusNote.match(/(?:^|｜)餐點：(.+)$/);
     if (mealMatch) {
       if (!mealPreference) mealPreference = mealMatch[1].trim();
       statusNote = statusNote.slice(0, mealMatch.index).trim();
+    }
+
+    // Zero-schema-change fallback: extract employeeId tag appended to StatusNote
+    const empMatch = statusNote.match(/(?:^|｜)員編：([^｜]+)$/);
+    if (empMatch) {
+      if (!employeeId) employeeId = empMatch[1].trim();
+      statusNote = statusNote.slice(0, empMatch.index).trim();
     }
 
     // Zero-schema-change fallback: parse proxy info persisted in StatusNote on checked_in rows
@@ -339,6 +347,7 @@ export async function fetchCloudState(config: CloudSyncConfig): Promise<MeetingR
     const attendee: Attendee = {
       id: code,
       spItemId,
+      employeeId: employeeId || undefined,
       name: readStr(row, 'Title', 'name', 'Name') || '未命名',
       unit: readStr(row, 'Unit', 'unit') || '未填寫單位',
       title: readStr(row, 'JobTitle', 'title') || undefined,
@@ -511,21 +520,23 @@ function serializeAttendeeForSharePoint(meetingCode: string, attendee: Attendee)
   const proxyName = status === 'checked_in' ? (attendee.proxyName?.trim() ?? '') : '';
   const proxyTitle = status === 'checked_in' && proxyName ? (attendee.proxyTitle?.trim() ?? '') : '';
   const mealPreference = attendee.mealPreference?.trim() ?? '';
+  const employeeId = attendee.employeeId?.trim() ?? '';
   const baseStatusNote =
     status === 'checked_in' && proxyName
       ? proxyTitle
         ? `代理：${proxyName}（${proxyTitle}）`
         : `代理：${proxyName}`
       : (attendee.statusNote ?? '').trim();
-  const fallbackStatusNote = mealPreference
-    ? baseStatusNote
-      ? `${baseStatusNote}｜餐點：${mealPreference}`
-      : `餐點：${mealPreference}`
-    : baseStatusNote;
+  const noteParts: string[] = [];
+  if (baseStatusNote) noteParts.push(baseStatusNote);
+  if (employeeId) noteParts.push(`員編：${employeeId}`);
+  if (mealPreference) noteParts.push(`餐點：${mealPreference}`);
+  const fallbackStatusNote = noteParts.join('｜');
 
   return {
     AttendeeCode: attendee.id,
     MeetingCode: meetingCode,
+    EmployeeId: employeeId,
     Title: attendee.name,
     Unit: attendee.unit,
     JobTitle: attendee.title ?? '',

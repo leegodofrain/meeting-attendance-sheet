@@ -70,6 +70,7 @@ export function createSampleAttendees(): Attendee[] {
   return [
     {
       id: 'att-01',
+      employeeId: 'A01024',
       name: '陳怡君',
       unit: '資訊發展局',
       title: '專門委員',
@@ -80,6 +81,7 @@ export function createSampleAttendees(): Attendee[] {
     },
     {
       id: 'att-02',
+      employeeId: 'A01088',
       name: '張家豪',
       unit: '交通運輸局',
       title: '智慧交通科科長',
@@ -90,6 +92,7 @@ export function createSampleAttendees(): Attendee[] {
     },
     {
       id: 'att-03',
+      employeeId: 'A01105',
       name: '林雅婷',
       unit: '都市發展局',
       title: '正工程司',
@@ -100,6 +103,7 @@ export function createSampleAttendees(): Attendee[] {
     },
     {
       id: 'att-04',
+      employeeId: 'A01210',
       name: '黃冠宇',
       unit: '資訊發展局',
       title: '系統分析師',
@@ -108,6 +112,7 @@ export function createSampleAttendees(): Attendee[] {
     },
     {
       id: 'att-05',
+      employeeId: 'A01316',
       name: '吳佩珊',
       unit: '研究發展考核委員會',
       title: '視察',
@@ -116,6 +121,7 @@ export function createSampleAttendees(): Attendee[] {
     },
     {
       id: 'att-06',
+      employeeId: 'A01402',
       name: '王柏翰',
       unit: '交通運輸局',
       title: '股長',

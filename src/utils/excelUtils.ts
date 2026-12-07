@@ -12,13 +12,20 @@ export { computeAttendanceStats, computeMealStats, computeUnitStats };
 
 export interface ParsedImportResult {
   meeting?: Partial<MeetingInfo>;
-  attendees: Array<{ name: string; unit: string; title?: string; mealPreference?: string }>;
+  attendees: Array<{
+    name: string;
+    employeeId?: string;
+    unit: string;
+    title?: string;
+    mealPreference?: string;
+  }>;
 }
 
 const MAX_IMPORT_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
 const FORMULA_PREFIX_RE = /^[\s]*[=+\-@\t\r]/;
 
 const NAME_KEYS = ['姓名', '名字', '與會人員', '人員姓名', '報到人', 'name', 'fullname', 'attendee'];
+const EMP_ID_KEYS = ['員工編號', '員編', '工號', '人事編號', 'employeeid', 'empid', 'empno', 'staffid', 'badge'];
 const UNIT_KEYS = ['單位', '所屬單位', '部門', '機關', '公司', '機構', 'unit', 'department', 'organization', 'org', 'company'];
 const TITLE_KEYS = ['職稱', '職位', '頭銜', 'title', 'role', 'position'];
 const MEAL_KEYS = ['餐點', '餐飲', '飲食', '便當', '葷素', '用餐', '飲食需求', '餐點需求', 'meal', 'diet', 'catering', 'food'];
@@ -180,12 +187,25 @@ function parseMeetingRows(rows: string[][]): Partial<MeetingInfo> {
 
 function parseAttendeeRows(
   rows: string[][]
-): Array<{ name: string; unit: string; title?: string; mealPreference?: string }> {
+): Array<{
+  name: string;
+  employeeId?: string;
+  unit: string;
+  title?: string;
+  mealPreference?: string;
+}> {
   if (rows.length === 0) return [];
 
-  const parsed: Array<{ name: string; unit: string; title?: string; mealPreference?: string }> = [];
+  const parsed: Array<{
+    name: string;
+    employeeId?: string;
+    unit: string;
+    title?: string;
+    mealPreference?: string;
+  }> = [];
   const headerRow = rows[0];
   const nameIdx = findColumnIndex(headerRow, NAME_KEYS);
+  const empIdIdx = findColumnIndex(headerRow, EMP_ID_KEYS);
   const unitIdx = findColumnIndex(headerRow, UNIT_KEYS);
   const titleIdx = findColumnIndex(headerRow, TITLE_KEYS);
   const mealIdx = findColumnIndex(headerRow, MEAL_KEYS);
@@ -194,12 +214,14 @@ function parseAttendeeRows(
     for (let i = 1; i < rows.length; i += 1) {
       const row = rows[i];
       const name = (row[nameIdx] ?? '').trim();
+      const employeeId = empIdIdx >= 0 ? (row[empIdIdx] ?? '').trim() : '';
       const unit = unitIdx >= 0 ? (row[unitIdx] ?? '').trim() : '';
       const title = titleIdx >= 0 ? (row[titleIdx] ?? '').trim() : '';
       const mealPreference = mealIdx >= 0 ? (row[mealIdx] ?? '').trim() : '';
       if (name) {
         parsed.push({
           name,
+          employeeId: employeeId || undefined,
           unit: unit || '未填寫單位',
           title: title || undefined,
           mealPreference: mealPreference || undefined,
@@ -209,28 +231,40 @@ function parseAttendeeRows(
     return parsed;
   }
 
-  // Fallback: headerless 2~4-column sheet (Col 0 = Name, Col 1 = Unit, Col 2 = Title, Col 3 = Meal)
+  // Fallback: headerless sheet (supports 5 cols: Name, EmployeeId, Unit, Title, Meal; or 2~4 cols: Name, Unit, Title, Meal)
   for (const row of rows) {
     const col0 = (row[0] ?? '').trim();
     const col1 = (row[1] ?? '').trim();
     const col2 = (row[2] ?? '').trim();
     const col3 = (row[3] ?? '').trim();
+    const col4 = (row[4] ?? '').trim();
     if (!col0) continue;
     const lower0 = normalizeKey(col0);
     if (
       NAME_KEYS.includes(lower0) ||
       UNIT_KEYS.includes(lower0) ||
+      EMP_ID_KEYS.includes(lower0) ||
       lower0 === '序號' ||
       lower0 === '編號'
     ) {
       continue;
     }
-    parsed.push({
-      name: col0,
-      unit: col1 || '未填寫單位',
-      title: col2 || undefined,
-      mealPreference: col3 || undefined,
-    });
+    if (col4 || (col3 && /^[A-Za-z0-9_-]{2,20}$/.test(col1))) {
+      parsed.push({
+        name: col0,
+        employeeId: col1 || undefined,
+        unit: col2 || '未填寫單位',
+        title: col3 || undefined,
+        mealPreference: col4 || undefined,
+      });
+    } else {
+      parsed.push({
+        name: col0,
+        unit: col1 || '未填寫單位',
+        title: col2 || undefined,
+        mealPreference: col3 || undefined,
+      });
+    }
   }
 
   return parsed;
@@ -266,7 +300,13 @@ export async function parseImportFile(file: File): Promise<ParsedImportResult> {
   }
 
   let meeting: Partial<MeetingInfo> | undefined;
-  let attendees: Array<{ name: string; unit: string; title?: string; mealPreference?: string }> = [];
+  let attendees: Array<{
+    name: string;
+    employeeId?: string;
+    unit: string;
+    title?: string;
+    mealPreference?: string;
+  }> = [];
 
   // Check if there's an explicit meeting info sheet
   const meetingSheet = sheets.find(
@@ -304,13 +344,25 @@ export async function parseImportFile(file: File): Promise<ParsedImportResult> {
 
 export function parseBulkText(
   text: string
-): Array<{ name: string; unit: string; title?: string; mealPreference?: string }> {
+): Array<{
+  name: string;
+  employeeId?: string;
+  unit: string;
+  title?: string;
+  mealPreference?: string;
+}> {
   const lines = text
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
 
-  const result: Array<{ name: string; unit: string; title?: string; mealPreference?: string }> = [];
+  const result: Array<{
+    name: string;
+    employeeId?: string;
+    unit: string;
+    title?: string;
+    mealPreference?: string;
+  }> = [];
 
   for (const line of lines) {
     const parts = line
@@ -322,20 +374,32 @@ export function parseBulkText(
 
     // Skip header line if user pasted table headers
     const firstLower = normalizeKey(parts[0]);
+    const secondLower = parts[1] ? normalizeKey(parts[1]) : '';
     if (
       (NAME_KEYS.includes(firstLower) || firstLower === '序號') &&
       parts.length >= 2 &&
-      UNIT_KEYS.includes(normalizeKey(parts[1]))
+      (UNIT_KEYS.includes(secondLower) || EMP_ID_KEYS.includes(secondLower))
     ) {
       continue;
     }
 
-    const name = parts[0];
-    const unit = parts[1] || '未填寫單位';
-    const title = parts[2] || undefined;
-    const mealPreference = parts[3] || undefined;
-
-    result.push({ name, unit, title, mealPreference });
+    // Support both "姓名, 員工編號, 單位, 職稱, 餐點" and legacy "姓名, 單位, 職稱, 餐點"
+    if (parts.length >= 5 || (parts.length >= 3 && /^[A-Za-z0-9_-]{2,20}$/.test(parts[1]))) {
+      result.push({
+        name: parts[0],
+        employeeId: parts[1] || undefined,
+        unit: parts[2] || '未填寫單位',
+        title: parts[3] || undefined,
+        mealPreference: parts[4] || undefined,
+      });
+    } else {
+      result.push({
+        name: parts[0],
+        unit: parts[1] || '未填寫單位',
+        title: parts[2] || undefined,
+        mealPreference: parts[3] || undefined,
+      });
+    }
   }
 
   return result;
@@ -404,13 +468,13 @@ export async function downloadImportTemplate(): Promise<void> {
   appendSanitizedRows(
     wsAttendees,
     [
-      ['姓名', '單位', '職稱', '餐點'],
-      ['王小明', '資訊部', '資深工程師', '葷食'],
-      ['林美華', '企劃部', '專案經理', '素食'],
-      ['陳志強', '行政處', '專員', '葷食'],
-      ['張雅雯', '財務處', '襄理', '不需用餐'],
+      ['姓名', '員工編號', '單位', '職稱', '餐點'],
+      ['王小明', 'A01024', '資訊部', '資深工程師', '葷食'],
+      ['林美華', 'A01088', '企劃部', '專案經理', '素食'],
+      ['陳志強', 'A01105', '行政處', '專員', '葷食'],
+      ['張雅雯', 'A01210', '財務處', '襄理', '不需用餐'],
     ],
-    [14, 24, 18, 14]
+    [14, 14, 24, 18, 14]
   );
 
   await downloadWorkbook(wb, '會議簽到匯入範本.xlsx');
@@ -428,7 +492,7 @@ export async function exportAttendanceExcel(
   const wb = new ExcelJS.Workbook();
 
   // Sheet 1: Flat Attendance List for easy archiving / sorting / filtering
-  const rosterHeader = ['序號', '單位', '姓名', '職稱', '餐點', '報到狀態', '報到／異動時間', '簽名狀態', '備註'];
+  const rosterHeader = ['序號', '員工編號', '單位', '姓名', '職稱', '餐點', '報到狀態', '報到／異動時間', '簽名狀態', '備註'];
   const statusLabelMap = {
     checked_in: '已報到',
     leave: '請假',
@@ -452,6 +516,7 @@ export async function exportAttendanceExcel(
 
     return [
       index + 1,
+      a.employeeId ?? '',
       a.unit,
       a.name,
       a.title ?? '',
@@ -475,7 +540,7 @@ export async function exportAttendanceExcel(
   appendSanitizedRows(
     wsRoster,
     [rosterHeader, ...rosterData],
-    [8, 24, 14, 18, 12, 14, 22, 18, 24]
+    [8, 14, 24, 14, 18, 12, 14, 22, 18, 24]
   );
 
   // Sheet 2: Meeting Info + Overall Stats + Per-Unit Breakdown + Meal Stats

@@ -183,6 +183,7 @@ export function TabletKioskView({
       if (!q) return true;
       return (
         a.name.toLowerCase().includes(q) ||
+        (a.employeeId?.toLowerCase().includes(q) ?? false) ||
         a.unit.toLowerCase().includes(q) ||
         (a.title?.toLowerCase().includes(q) ?? false)
       );
@@ -458,7 +459,7 @@ export function TabletKioskView({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="搜尋姓名或單位…"
+                    placeholder="搜尋姓名、員工編號或單位…"
                     className="min-h-[46px] w-full rounded-xl border border-slate-300 bg-slate-50 py-2.5 pl-10 pr-9 text-base text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:bg-white focus:outline-none"
                   />
                   {searchQuery && (
@@ -534,6 +535,11 @@ export function TabletKioskView({
                             >
                               {person.name}
                             </span>
+                            {person.employeeId && (
+                              <span className="shrink-0 font-mono text-xs text-slate-400 tabular-nums">
+                                {person.employeeId}
+                              </span>
+                            )}
                             {person.title && (
                               <span className="truncate text-xs text-slate-500">{person.title}</span>
                             )}
@@ -629,6 +635,7 @@ export function TabletKioskView({
                           {selectedAttendee.name}
                         </h2>
                         <span className="text-base font-medium text-slate-600">
+                          {selectedAttendee.employeeId ? `${selectedAttendee.employeeId} · ` : ''}
                           {selectedAttendee.unit}
                           {selectedAttendee.title ? ` · ${selectedAttendee.title}` : ''}
                         </span>
