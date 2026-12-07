@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -6,6 +6,7 @@ import {
   CloudUpload,
   Eye,
   EyeOff,
+  HelpCircle,
   Lock,
   LogOut,
   PenLine,
@@ -28,6 +29,10 @@ import {
 import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
 import { ConfirmDialog } from './ConfirmDialog';
 import { NativeDialog } from './NativeDialog';
+
+const QuickHelpModal = lazy(() =>
+  import('./QuickHelpModal').then((m) => ({ default: m.QuickHelpModal }))
+);
 
 interface TabletKioskViewProps {
   meeting: MeetingRecord | null;
@@ -89,6 +94,7 @@ export function TabletKioskView({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [justSignedName, setJustSignedName] = useState<string | null>(null);
   const [justSignedOffline, setJustSignedOffline] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
   const exitTitleId = useId();
   const exitDescId = useId();
 
@@ -336,6 +342,15 @@ export function TabletKioskView({
                 輸入通行碼啟用雲端
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setShowHelp(true)}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-[#1e3a5f] whitespace-nowrap"
+            >
+              <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              操作說明
+            </button>
 
             <button
               type="button"
@@ -901,6 +916,11 @@ export function TabletKioskView({
             onExitKiosk();
           }}
         />
+      )}
+      {showHelp && (
+        <Suspense fallback={null}>
+          <QuickHelpModal open={showHelp} mode="tablet_kiosk" onClose={() => setShowHelp(false)} />
+        </Suspense>
       )}
     </div>
   );

@@ -97,7 +97,7 @@ export interface MealPreferenceStat {
   attended: number;
 }
 
-export type WorkspaceTab = 'checkin' | 'setup' | 'export' | 'admin' | 'cloud';
+export type WorkspaceTab = 'checkin' | 'setup' | 'export' | 'admin' | 'cloud' | 'guide';
 
 export type AppViewMode = 'admin' | 'self_checkin' | 'tablet_kiosk';
 

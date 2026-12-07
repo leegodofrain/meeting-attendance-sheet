@@ -149,4 +149,8 @@ dialog.app-dialog--fullscreen::backdrop {
     padding: 0 !important;
     max-width: 100% !important;
   }
+
+  .print-avoid-break {
+    break-inside: avoid;
+  }
 }

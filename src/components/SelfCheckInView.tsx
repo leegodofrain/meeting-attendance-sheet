@@ -7,6 +7,7 @@ import {
   Clock,
   CloudUpload,
   FileText,
+  HelpCircle,
   Lock,
   PenLine,
   RefreshCw,
@@ -37,6 +38,9 @@ import { ConfirmDialog } from './ConfirmDialog';
 
 const SecurePdfViewer = lazy(() =>
   import('./SecurePdfViewer').then((m) => ({ default: m.SecurePdfViewer }))
+);
+const QuickHelpModal = lazy(() =>
+  import('./QuickHelpModal').then((m) => ({ default: m.QuickHelpModal }))
 );
 
 const SELF_IDENTITY_KEY = 'huiqiantong_self_identity_v1';
@@ -139,6 +143,7 @@ export function SelfCheckInView({
   const [hasInk, setHasInk] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [receipt, setReceipt] = useState<CheckInReceipt | null>(null);
+  const [showHelp, setShowHelp] = useState(false);
 
   // Proxy check-in state
   const [isProxyMode, setIsProxyMode] = useState(false);
@@ -356,6 +361,16 @@ export function SelfCheckInView({
           </div>
 
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowHelp(true)}
+              aria-label="操作說明"
+              title="查看 3 步驟操作說明"
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-[#1e3a5f]"
+            >
+              <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              說明
+            </button>
             {cloudEnabled && pendingSyncCount > 0 && (
               <button
                 type="button"
@@ -1233,6 +1248,11 @@ export function SelfCheckInView({
             expiresAtLabel={docAccessEval?.expiresAtLabel ?? null}
             onClose={() => setActiveDoc(null)}
           />
+        </Suspense>
+      )}
+      {showHelp && (
+        <Suspense fallback={null}>
+          <QuickHelpModal open={showHelp} mode="self_checkin" onClose={() => setShowHelp(false)} />
         </Suspense>
       )}
     </div>

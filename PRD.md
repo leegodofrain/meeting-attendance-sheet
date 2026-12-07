@@ -1,7 +1,7 @@
 # 產品需求規格書（PRD）— 會簽通（會議手寫簽到系統）
 
-> **文件版本**：v2.8（匯入範本與全系統新增「員工編號」欄位、支援三端以員編搜尋及 SharePoint／Power Automate 同步）  
-> **最後更新日期**：2026-12-07  
+> **文件版本**：v2.9（新增網頁版圖文並茂「使用者說明手冊」分頁與手機／平板即時操作導引彈窗）  
+> **最後更新日期**：2026-12-08  
 > **產品名稱**：會簽通 — 會議手寫簽到系統（Meeting Attendance Sheet）  
 > **專案代號**：`meeting-attendance-sheet`
 
@@ -111,6 +111,8 @@ flowchart LR
 | `src/components/ReportExportView.tsx` | 全部名冊／僅已報到範圍切換、各單位出席率統計表、正式 A4 紙本樣式即時預覽、直接列印與 PDF / Excel 下載。 |
 | `src/components/AdminDashboardView.tsx` | 後臺管理總覽介面（全系統 5 欄 KPI、歷史會議搜尋／狀態與期間篩選／排序、封存與還原、單場快速 PDF/Excel 匯出與全系統會議總表 Excel 匯出）。 |
 | `src/components/CloudSyncView.tsx` | 精簡雲端同步設定表單（通行碼＋同步頻率）、可收合進階 URL 檢視／覆寫區、平板快速連線網址複製，以及 4 分頁互動式公司環境建置指南。 |
+| `src/components/UserGuideView.tsx` | 圖文並茂網頁版使用者說明手冊（角色篩選、全景流程 SVG 圖解、6 大章節擬真 UI 示意卡、10 題手風琴 FAQ 與列印／另存 PDF 手冊）。 |
+| `src/components/QuickHelpModal.tsx` | 手機自助與公用平板模式專用精簡 3 步驟操作導引彈窗（以原生 `<dialog>` 實作，不跳離簽到流程）。 |
 | `src/components/CloneMeetingModal.tsx` | 例行會議一鍵複製對話框（自訂新會議名稱／日期／時間、可選是否帶入上次現場補登人員、自動清空舊簽名與狀態）。 |
 | `src/utils/attendanceStats.ts` | 零相依出席統計純函式（`computeAttendanceStats`、`computeUnitStats`），獨立拆分避免首屏載入 `xlsx` 套件。 |
 | `src/components/NativeDialog.tsx` | 通用原生 `<dialog>` 彈窗封裝（`showModal()` Top-layer、防背景捲動穿透、跨瀏覽器輕觸外部關閉降級）。 |
@@ -344,6 +346,14 @@ flowchart TD
    - 每列提供「開啟」、「設定」、「下載 PDF」、「匯出 Excel」、「封存／還原」與「永久刪除（二次確認）」。
 5. **全系統會議總表 Excel 匯出（`exportAllMeetingsSummaryExcel`）**：
    - 匯出雙工作表檔案 `會簽通_全系統會議紀錄總表_YYYY-MM-DD.xlsx`：工作表 1「全系統會議紀錄」（17 欄明細）、工作表 2「使用統計摘要」（全系統彙總 ＋ 各主辦單位使用場次與平均出席率）。
+
+### FR-12：圖文並茂使用者說明手冊與三端即時操作導引（`UserGuideView` / `QuickHelpModal`）
+1. **管理端「使用手冊」分頁（`guide`）**：
+   - 位於頂部導覽列（採 `React.lazy` 程式碼拆分不增加首屏載入負擔），支援一鍵依角色切換檢視「完整手冊」、「會議承辦人」、「現場工作人員」、「與會同仁」與「常見問題 FAQ」。
+   - 內建系統全景流程 SVG 圖解、6 大章節對應真實系統配色之擬真介面微縮示意圖（涵蓋首次通行碼驗證、新建／複製會議、餐飲設定、新版含員工編號 Excel 範本、PDF 防下載浮水印文件、手機 4 步驟簽到、公用平板與斷網離線暫存補傳、櫃檯控管與報表歸檔）。
+   - 提供 10 題原生語意 `<details>`/`<summary>` 實務 FAQ 手風琴、各章節快速跳轉功能按鈕，以及一鍵「列印／另存 PDF 手冊」（搭配 `@media print` 換頁保護 `.print-avoid-break`）。
+2. **手機自助與公用平板即時「？操作說明」彈窗（`QuickHelpModal`）**：
+   - 於 `SelfCheckInView` 與 `TabletKioskView` 頁首提供精簡「說明／操作說明」按鈕，以原生 `<dialog>` 彈出針對該模式設計的 3 步驟重點圖解，不跳離當前簽到畫面。
 
 ---
 

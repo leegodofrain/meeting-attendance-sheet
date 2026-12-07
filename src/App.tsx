@@ -74,6 +74,9 @@ const CloudSyncView = lazy(() =>
 const AdminDashboardView = lazy(() =>
   import('./components/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView }))
 );
+const UserGuideView = lazy(() =>
+  import('./components/UserGuideView').then((m) => ({ default: m.UserGuideView }))
+);
 const SelfCheckInView = lazy(() =>
   import('./components/SelfCheckInView').then((m) => ({ default: m.SelfCheckInView }))
 );
@@ -1597,6 +1600,7 @@ export default function App() {
       export: '報表預覽與匯出',
       admin: '後臺管理',
       cloud: '雲端連線',
+      guide: '使用手冊',
     };
 
     if (viewMode === 'self_checkin') {
@@ -1610,7 +1614,7 @@ export default function App() {
     } else {
       const prefix = tabLabels[activeTab];
       document.title =
-        meetingTitle && activeTab !== 'admin' && activeTab !== 'cloud'
+        meetingTitle && activeTab !== 'admin' && activeTab !== 'cloud' && activeTab !== 'guide'
           ? `${prefix}｜${meetingTitle} — 會簽通`
           : `${prefix} — 會簽通`;
     }
@@ -1769,6 +1773,7 @@ export default function App() {
     { id: 'export', label: '報表預覽與匯出' },
     { id: 'admin', label: '後臺管理' },
     { id: 'cloud', label: '雲端連線' },
+    { id: 'guide', label: '使用手冊' },
   ];
 
   return (
@@ -1837,7 +1842,7 @@ export default function App() {
         {/* Mobile Tab Switcher (only shown < md) */}
         <nav
           aria-label="行動版功能"
-          className="flex border-t border-slate-100 bg-white px-2 md:hidden"
+          className="flex overflow-x-auto border-t border-slate-100 bg-white px-2 md:hidden"
         >
           {navItems.map((item) => {
             const active = activeTab === item.id;
@@ -1847,7 +1852,7 @@ export default function App() {
                 type="button"
                 aria-current={active ? 'page' : undefined}
                 onClick={() => setActiveTab(item.id)}
-                className={`flex-1 py-2.5 text-center text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`shrink-0 px-3 py-2.5 text-center text-xs font-medium transition-colors whitespace-nowrap ${
                   active
                     ? 'border-b-2 border-[#1e3a5f] font-semibold text-[#1e3a5f]'
                     : 'text-slate-500'
@@ -1866,7 +1871,7 @@ export default function App() {
         tabIndex={-1}
         className="mx-auto w-full max-w-[1360px] flex-1 px-4 py-6 focus:outline-none sm:px-6 lg:px-8"
       >
-        {activeTab !== 'cloud' && activeTab !== 'admin' && (
+        {activeTab !== 'cloud' && activeTab !== 'admin' && activeTab !== 'guide' && (
           <MeetingSwitcherBar
             meetings={meetings}
             activeMeetingId={activeMeeting.id}
@@ -1974,6 +1979,8 @@ export default function App() {
               onNotify={notify}
             />
           )}
+
+          {activeTab === 'guide' && <UserGuideView onNavigate={setActiveTab} />}
         </Suspense>
       </main>
 
