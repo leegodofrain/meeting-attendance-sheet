@@ -9,6 +9,7 @@ import {
   normalizeCloudConfigForSave,
 } from '../utils/cloudSync';
 import { NativeDialog } from './NativeDialog';
+import { InfoTip } from './InfoTip';
 
 interface AdminUnlockModalProps {
   open: boolean;
@@ -102,19 +103,17 @@ export function AdminUnlockModal({
       ariaDescribedBy={descId}
       className="w-full max-w-md"
     >
-      <div className="w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-50 px-6 py-4">
+      <div className="w-full rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <div className="flex items-center justify-between gap-3 rounded-t-2xl border-b border-slate-200 bg-slate-50 px-6 py-4">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#1e3a5f] text-white">
-            <Lock className="h-5 w-5" aria-hidden="true" />
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#1e3a5f] text-white">
+            <Lock className="h-4 w-4" aria-hidden="true" />
           </div>
-          <div>
+          <div className="flex items-center gap-1.5">
             <h2 id={titleId} className="text-base font-bold text-slate-900">
               進入管理模式
             </h2>
-            <p className="mt-0.5 text-[11px] text-slate-500">
-              {dedicated ? '請輸入管理專用通行碼以解鎖' : '請輸入公司通行碼以解鎖承辦與後臺功能'}
-            </p>
+            <InfoTip text="解鎖後開啟會議設定、報表匯出與後臺管理（含雲端連線）；關閉分頁自動重新鎖定。" />
           </div>
         </div>
         <button
@@ -128,12 +127,12 @@ export function AdminUnlockModal({
       </div>
 
       <div className="p-6">
-        <p id={descId} className="text-xs leading-relaxed text-slate-600">
-          解鎖後將開啟「<strong>會議與名單設定</strong>」、「<strong>報表預覽與匯出</strong>」與「<strong>後臺管理（含雲端連線設定）</strong>」；關閉瀏覽器分頁後會自動重新鎖定並回到精簡簽到模式。
-        </p>
+        <span id={descId} className="sr-only">
+          {dedicated ? '請輸入管理專用通行碼以解鎖' : '請輸入公司通行碼以解鎖承辦與後臺功能'}
+        </span>
 
         {requiresVerification ? (
-          <form onSubmit={(e) => void handleSubmit(e)} className="mt-4 space-y-4">
+          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
             <div>
               <label htmlFor="admin-unlock-passcode" className="block text-xs font-medium text-slate-700">
                 {dedicated ? '管理通行碼' : '公司通行碼'}

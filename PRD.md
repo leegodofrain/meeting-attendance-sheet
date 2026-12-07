@@ -1,6 +1,6 @@
 # 產品需求規格書（PRD）— 會簽通（會議手寫簽到系統）
 
-> **文件版本**：v2.11（支援 iOS／iPadOS／Android 桌面 PWA App 化與零依賴離線外殼 Service Worker、修正彈窗圖層樣式）  
+> **文件版本**：v2.12（全介面精簡化與 `InfoTip` 懸停說明元件）  
 > **最後更新日期**：2026-12-08  
 > **產品名稱**：會簽通 — 會議手寫簽到系統（Meeting Attendance Sheet）  
 > **專案代號**：`meeting-attendance-sheet`
@@ -117,6 +117,7 @@ flowchart LR
 | `src/components/CloneMeetingModal.tsx` | 例行會議一鍵複製對話框（自訂新會議名稱／日期／時間、可選是否帶入上次現場補登人員、自動清空舊簽名與狀態）。 |
 | `src/utils/attendanceStats.ts` | 零相依出席統計純函式（`computeAttendanceStats`、`computeUnitStats`），獨立拆分避免首屏載入 `xlsx` 套件。 |
 | `src/components/NativeDialog.tsx` | 通用原生 `<dialog>` 彈窗封裝（`showModal()` Top-layer、防背景捲動穿透、跨瀏覽器輕觸外部關閉降級）。 |
+| `src/components/InfoTip.tsx` | 輕量懸停／聚焦說明元件（滑鼠移入、鍵盤聚焦或觸控點擊時才浮現說明氣泡，保持各頁面介面極簡俐落）。 |
 | `src/components/ConfirmDialog.tsx` | 通用無障礙確認對話框（支援 ESC 關閉、危險操作預設聚焦取消鈕與紅色樣式）。 |
 
 ---

@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import { Copy, X } from 'lucide-react';
 import type { MeetingRecord } from '../types/meeting';
 import { NativeDialog } from './NativeDialog';
+import { InfoTip } from './InfoTip';
 
 export interface CloneMeetingOptions {
   title: string;
@@ -87,9 +88,14 @@ export function CloneMeetingModal({
               <Copy className="h-4 w-4" aria-hidden="true" />
             </div>
             <div>
-              <h1 id={titleId} className="text-base font-bold text-slate-900">
-                複製為新例行會議
-              </h1>
+              <div className="flex items-center gap-1.5">
+                <h1 id={titleId} className="text-base font-bold text-slate-900">
+                  複製為新例行會議
+                </h1>
+                <InfoTip
+                  text={`將沿用地點、主持人、主辦單位、備註、餐飲、浮水印與 ${targetCount} 位名單，並自動清空舊簽名與報到狀態。`}
+                />
+              </div>
               <p className="mt-0.5 text-xs text-slate-500">
                 來源：{sourceMeeting.info.title || '未命名會議'}
               </p>
@@ -150,33 +156,20 @@ export function CloneMeetingModal({
           </div>
 
           {rosterCounts.walkIn > 0 && (
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+            <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs font-medium text-slate-800">
               <input
                 type="checkbox"
                 checked={includeWalkIns}
                 onChange={(e) => setIncludeWalkIns(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#1e3a5f] focus:ring-[#1e3a5f]"
+                className="h-4 w-4 rounded border-slate-300 text-[#1e3a5f] focus:ring-[#1e3a5f]"
               />
-              <span>
-                <span className="font-semibold text-slate-900">
-                  一併帶入上次的現場補登人員（{rosterCounts.walkIn} 人）
-                </span>
-                <span className="mt-0.5 block text-[11px] text-slate-500">
-                  預設僅帶入原本的正式邀請名單（{rosterCounts.formal} 人）。
-                </span>
-              </span>
+              一併帶入上次現場補登人員（{rosterCounts.walkIn} 人）
             </label>
           )}
 
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-[11px] leading-relaxed text-slate-600">
-            <p>
-              <strong className="text-slate-800">將沿用：</strong>地點、主持人、主辦單位、備註、浮水印設定與{' '}
-              <strong className="font-mono text-[#1e3a5f]">{targetCount}</strong> 位名單。
-            </p>
-            <p className="mt-1">
-              <strong className="text-slate-800">將清空：</strong>所有手寫簽名、報到時間、請假／未到與代理紀錄，且不複製舊會議 PDF 文件。
-            </p>
-          </div>
+          <p className="text-xs text-slate-500">
+            將帶入 <strong className="font-mono text-[#1e3a5f]">{targetCount}</strong> 位名單並自動清空舊簽名。
+          </p>
 
           <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-4">
             <button

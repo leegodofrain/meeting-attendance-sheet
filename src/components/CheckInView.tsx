@@ -31,6 +31,7 @@ import {
 } from '../utils/docStorage';
 import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
 import { ConfirmDialog } from './ConfirmDialog';
+import { InfoTip } from './InfoTip';
 
 interface CheckInViewProps {
   meeting: MeetingInfo;
@@ -648,11 +649,8 @@ export function CheckInView({
                 <PenLine className="h-5 w-5" aria-hidden="true" />
               </div>
               <h2 className="mt-4 text-base font-semibold text-slate-900">
-                請從左側點選與會人員姓名
+                請從左側點選姓名
               </h2>
-              <p className="mt-1.5 max-w-sm text-sm text-slate-500">
-                選取人員後，即可於此處進行手寫簽名報到，或登記為「請假」與「未到」。
-              </p>
             </div>
           ) : (
             <div className="flex flex-1 flex-col justify-between gap-6">
@@ -755,18 +753,18 @@ export function CheckInView({
                 <div className="flex flex-1 flex-col justify-between gap-5">
                   {/* Proxy Check-In Toggle & Inputs */}
                   <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-                    <label className="flex cursor-pointer items-center gap-2.5 text-xs font-semibold text-slate-800">
-                      <input
-                        type="checkbox"
-                        checked={isProxyMode}
-                        onChange={(e) => setIsProxyMode(e.target.checked)}
-                        className="h-4 w-4 rounded border-slate-300 text-[#1e3a5f] focus:ring-[#1e3a5f]"
-                      />
-                      由他人代理出席（代簽）
-                      <span className="font-normal text-slate-500">
-                        — 代理出席仍計入實到人數，並於 PDF / Excel 標註代理人
-                      </span>
-                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                        <input
+                          type="checkbox"
+                          checked={isProxyMode}
+                          onChange={(e) => setIsProxyMode(e.target.checked)}
+                          className="h-4 w-4 rounded border-slate-300 text-[#1e3a5f] focus:ring-[#1e3a5f]"
+                        />
+                        由他人代理出席
+                      </label>
+                      <InfoTip text="代理出席仍計入實到人數，並會於 PDF 簽到冊與 Excel 報表標註代理人姓名。" />
+                    </div>
 
                     {isProxyMode && (
                       <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">

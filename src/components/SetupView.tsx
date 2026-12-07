@@ -31,6 +31,7 @@ import {
   toLocalDateTimeInput,
 } from '../utils/docStorage';
 import { ConfirmDialog } from './ConfirmDialog';
+import { InfoTip } from './InfoTip';
 
 interface SetupViewProps {
   meeting: MeetingInfo;
@@ -282,11 +283,9 @@ export function SetupView({
       {/* Section 1: Meeting Metadata Form */}
       <section className="rounded-xl border border-slate-200 bg-white p-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
-          <div>
+          <div className="flex items-center gap-1.5">
             <h1 className="text-lg font-bold text-slate-900">會議基本資訊</h1>
-            <p className="mt-0.5 text-xs text-slate-500">
-              此處資料將同步顯示於現場簽到頁首、PDF 簽到冊封面表頭及 Excel 歸檔摘要。
-            </p>
+            <InfoTip text="此處資料將同步顯示於現場簽到頁首、PDF 簽到冊封面表頭及 Excel 歸檔摘要。" />
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -406,13 +405,16 @@ export function SetupView({
           </div>
 
           <div className="sm:col-span-2 lg:col-span-3">
-            <label
-              htmlFor="meeting-catering"
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700"
-            >
-              <Utensils className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
-              餐飲資訊（與會者簽到完成後顯示，選填）
-            </label>
+            <div className="flex items-center gap-1.5">
+              <label
+                htmlFor="meeting-catering"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700"
+              >
+                <Utensils className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                餐飲資訊
+              </label>
+              <InfoTip text="選填；填寫後會於手機簽到成功回執與櫃檯畫面顯示，未填寫且人員無餐點設定則自動隱藏。" />
+            </div>
             <input
               id="meeting-catering"
               type="text"
@@ -420,7 +422,7 @@ export function SetupView({
               onChange={(e) =>
                 onUpdateMeeting({ ...meeting, cateringInfo: e.target.value || undefined })
               }
-              placeholder="例如：會後 12:00 於報到處領取便當與茶飲（若未填寫且人員無餐點設定則不顯示）"
+              placeholder="例如：會後 12:00 於報到處領取便當與茶飲"
               className="mt-1.5 min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
             />
           </div>
@@ -430,13 +432,9 @@ export function SetupView({
       {/* Section 2: Meeting PDF Documents & Anti-Download Access Policy */}
       <section className="rounded-xl border border-slate-200 bg-white p-6">
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              會議文件管理（手機掃碼防下載線上閱讀）
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
-              會前上傳 PDF 簡報或議程；與會者以手機掃描會議 QR Code 完成手寫簽到後，即可於會議中線上閱讀（純畫布渲染、無法下載與列印、到期自動收回存取權）。
-            </p>
+          <div className="flex items-center gap-1.5">
+            <h2 className="text-lg font-bold text-slate-900">會議文件管理</h2>
+            <InfoTip text="會前上傳 PDF（上限 15 MB）；與會者手機簽到後可於期限內線上閱讀（純畫布渲染、禁下載列印、含個人浮水印，到期自動收回）。" />
           </div>
           <span
             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
@@ -663,13 +661,9 @@ export function SetupView({
       {/* Section 3: Import Roster & Manage Attendees */}
       <section className="rounded-xl border border-slate-200 bg-white p-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">
-              與會人員名單匯入與管理
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
-              支援直接匯入 Excel（.xlsx）或 CSV 檔案（單檔上限 10 MB，含「姓名」、「員工編號」、「單位」、「職稱」、「餐點」欄位），亦可批次貼上或逐筆編輯。
-            </p>
+          <div className="flex items-center gap-1.5">
+            <h2 className="text-lg font-bold text-slate-900">與會人員名單</h2>
+            <InfoTip text="支援匯入 Excel（.xlsx）或 CSV（上限 10 MB，欄位：姓名、員工編號、單位、職稱、餐點），亦可批次貼上或行內編輯。" />
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button

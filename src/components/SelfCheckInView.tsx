@@ -958,12 +958,6 @@ export function SelfCheckInView({
                     )}
                   </div>
 
-                  <p className="text-xs text-slate-500">
-                    {isProxyMode
-                      ? '請於下方手寫框內簽署您的姓名（代理人）以完成代理報到：'
-                      : '請確認上方為您本人姓名，並於下方手寫框內簽名完成報到：'}
-                  </p>
-
                   <SignaturePad
                     ref={signaturePadRef}
                     onStrokeChange={setHasInk}
@@ -1018,9 +1012,6 @@ export function SelfCheckInView({
                 {meeting.info.title || '未命名會議'}
               </h1>
               {meetingMeta && <p className="mt-1 text-xs text-slate-500">{meetingMeta}</p>}
-              <p className="mt-3 rounded-lg bg-[#1e3a5f]/[0.06] px-3 py-2 text-xs font-medium text-[#1e3a5f]">
-                請於下方搜尋或點選您的姓名，即可進行手寫簽到
-              </p>
             </section>
 
             {/* Search, Filters & Directory */}

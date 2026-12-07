@@ -16,6 +16,7 @@ import {
 import type { CloudSyncConfig, MeetingRecord } from '../types/meeting';
 import { buildMeetingShareUrl } from '../utils/cloudSync';
 import { NativeDialog } from './NativeDialog';
+import { InfoTip } from './InfoTip';
 
 interface MeetingQrModalProps {
   open: boolean;
@@ -357,7 +358,7 @@ export function MeetingQrModal({
               }`}
             >
               <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
-              手機掃碼自助簽到（與會人員）
+              手機自助簽到
             </button>
             <button
               type="button"
@@ -369,7 +370,7 @@ export function MeetingQrModal({
               }`}
             >
               <Tablet className="h-3.5 w-3.5" aria-hidden="true" />
-              公用平板簽到模式（報到櫃檯）
+              公用平板模式
             </button>
           </div>
         )}
@@ -413,13 +414,21 @@ export function MeetingQrModal({
             )}
           </div>
 
-          <p className="mt-3 text-sm font-semibold text-slate-900">
-            {qrMode === 'self_checkin'
-              ? (meeting.documents?.length ?? 0) > 0
-                ? `與會人員手機掃描後，可手寫簽到並線上閱讀 ${meeting.documents?.length} 份會議文件`
-                : '與會人員手機掃描後，尋找姓名即可手寫簽到'
-              : '報到處公用平板掃描後，直接進入專用簽到櫃檯畫面'}
-          </p>
+          <div className="mt-3 flex items-center justify-center gap-1.5">
+            <p className="text-sm font-semibold text-slate-900">
+              {qrMode === 'self_checkin' ? '手機掃碼自助簽到' : '公用平板簽到模式'}
+            </p>
+            <InfoTip
+              align="center"
+              text={
+                qrMode === 'self_checkin'
+                  ? (meeting.documents?.length ?? 0) > 0
+                    ? `與會人員掃碼即可手寫簽到並線上閱讀 ${meeting.documents?.length} 份會議文件。`
+                    : '與會人員掃碼後尋找姓名或員工編號即可手寫簽到。'
+                  : '報到處公用平板掃描後直接進入鎖定單場會議的專用簽到畫面。'
+              }
+            />
+          </div>
           {meetingMetaText && <p className="mt-1 text-xs text-slate-500">{meetingMetaText}</p>}
 
           {/* Quick Actions */}

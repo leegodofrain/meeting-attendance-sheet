@@ -621,9 +621,7 @@ export function TabletKioskView({
                           已安全暫存於本機，恢復連線後將自動補傳至雲端
                         </p>
                       )}
-                      <p className="mt-2 text-sm text-slate-500">
-                        感謝您的出席，請下一位與會人員從左側點選姓名進行簽名。
-                      </p>
+                      <p className="mt-2 text-sm text-slate-500">請下一位點選左側姓名簽到</p>
                     </>
                   ) : (
                     <>
@@ -631,11 +629,8 @@ export function TabletKioskView({
                         <PenLine className="h-6 w-6" aria-hidden="true" />
                       </div>
                       <h2 className="mt-4 text-xl font-bold text-slate-900">
-                        請從左側點選您的姓名開始簽到
+                        請點選左側姓名開始簽到
                       </h2>
-                      <p className="mt-2 max-w-md text-sm text-slate-500">
-                        支援手指或觸控筆直接手寫簽名；若排隊人數較多，也可點選右上方「手機掃碼 QR Code」改用手機自助簽到。
-                      </p>
                     </>
                   )}
                 </div>

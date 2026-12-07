@@ -17,6 +17,7 @@ import {
 import type { MeetingRecord } from '../types/meeting';
 import { computeAttendanceStats } from '../utils/attendanceStats';
 import { ConfirmDialog } from './ConfirmDialog';
+import { InfoTip } from './InfoTip';
 
 interface AdminDashboardViewProps {
   meetings: MeetingRecord[];
@@ -197,14 +198,14 @@ export function AdminDashboardView({
       {/* Header & Global KPI Summary */}
       <section className="rounded-xl border border-slate-200 bg-white">
         <div className="flex flex-col gap-4 border-b border-slate-200 p-6 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <h1 className="text-lg font-bold text-slate-900">
-              後臺管理 — 全系統會議紀錄與使用統計
-            </h1>
-            <p className="mt-1 text-xs text-slate-500">
-              完整紀錄所有使用過本系統的會議與出席統計；已結束會議可點選「封存」從日常選單隱藏，並永久留存於此隨時調閱與匯出。
-              {cloudEnabled && lastSyncedAt ? `（雲端更新於 ${lastSyncedAt}）` : ''}
-            </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-lg font-bold text-slate-900">全系統會議紀錄</h1>
+            <InfoTip text="完整紀錄所有會議與出席統計；已結束會議可封存以隱藏於日常選單，並隨時調閱或匯出年度總表。" />
+            {cloudEnabled && lastSyncedAt && (
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                更新於 {lastSyncedAt}
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

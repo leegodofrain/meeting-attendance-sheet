@@ -29,6 +29,7 @@ import {
   normalizeCloudConfigForSave,
   validateFlowUrl,
 } from '../utils/cloudSync';
+import { InfoTip } from './InfoTip';
 
 interface CloudSyncViewProps {
   config: CloudSyncConfig;
@@ -243,13 +244,9 @@ export function CloudSyncView({
       {/* Section 1: Connection Settings */}
       <section className="rounded-xl border border-slate-200 bg-white p-6">
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
-          <div>
-            <h1 className="text-lg font-bold text-slate-900">
-              公司 SharePoint 雲端同步設定（Power Automate）
-            </h1>
-            <p className="mt-1 text-xs text-slate-500">
-              讀取與寫入流程網址已整合為系統預設常數，一般使用只需輸入「公司通行碼」即可完成連線驗證；設定僅儲存在本機瀏覽器。
-            </p>
+          <div className="flex items-center gap-1.5">
+            <h1 className="text-lg font-bold text-slate-900">SharePoint 雲端連線設定</h1>
+            <InfoTip text="流程網址已內建預設常數，一般只需輸入公司通行碼驗證；設定僅存於本機瀏覽器。" />
           </div>
           <div className="text-right">
             <p

@@ -7,6 +7,7 @@ import {
   type MeetingInfo,
 } from '../types/meeting';
 import { computeMealStats, computeUnitStats } from '../utils/attendanceStats';
+import { InfoTip } from './InfoTip';
 
 interface ReportExportViewProps {
   meeting: MeetingInfo;
@@ -62,11 +63,9 @@ export function ReportExportView({
     <div className="space-y-6">
       {/* Export Action Toolbar */}
       <section className="no-print flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-6 lg:flex-row lg:items-center lg:justify-between">
-        <div>
-          <h1 className="text-lg font-bold text-slate-900">簽到報表預覽與匯出歸檔</h1>
-          <p className="mt-0.5 text-xs text-slate-500">
-            預覽正式 A4 會議簽到冊內容，支援下載含手寫簽名之 PDF 檔案及匯出多工作表 Excel 歸檔清單。
-          </p>
+        <div className="flex items-center gap-1.5">
+          <h1 className="text-lg font-bold text-slate-900">報表預覽與匯出</h1>
+          <InfoTip text="預覽正式 A4 簽到冊內容，支援直接列印、下載含手寫簽名 PDF 及匯出多工作表 Excel 歸檔清單。" />
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">

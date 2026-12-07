@@ -7,6 +7,7 @@ import {
   normalizeCloudConfigForSave,
 } from '../utils/cloudSync';
 import { NativeDialog } from './NativeDialog';
+import { InfoTip } from './InfoTip';
 
 interface PasscodeInitModalProps {
   open: boolean;
@@ -89,17 +90,15 @@ export function PasscodeInitModal({
       className="w-full max-w-md"
     >
       <div className="w-full rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
-        <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#1e3a5f]/10 text-[#1e3a5f]">
-            <KeyRound className="h-5 w-5" aria-hidden="true" />
+        <div className="flex items-center gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#1e3a5f]/10 text-[#1e3a5f]">
+            <KeyRound className="h-4 w-4" aria-hidden="true" />
           </div>
-          <div>
+          <div className="flex items-center gap-1.5">
             <h1 id={titleId} className="text-base font-bold text-slate-900">
-              輸入公司通行碼以啟用雲端同步
+              輸入公司通行碼
             </h1>
-            <p className="mt-1 text-xs leading-relaxed text-slate-500">
-              讀取與寫入流程已使用系統預設端點，只需輸入一次公司通行碼驗證身分，之後將自動記住於此裝置。
-            </p>
+            <InfoTip text="已內建系統預設端點，只需輸入一次公司通行碼驗證，之後會自動記住於此裝置。" />
           </div>
         </div>
 
