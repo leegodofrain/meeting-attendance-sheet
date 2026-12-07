@@ -1,7 +1,7 @@
 # 產品需求規格書（PRD）— 會簽通（會議手寫簽到系統）
 
-> **文件版本**：v2.2（修復編輯中自動同步覆蓋並新增「後臺管理」全系統會議紀錄總覽）  
-> **最後更新日期**：2026-12-05  
+> **文件版本**：v2.7（新增「簽到後顯示餐飲資訊」、個人餐點管理、餐點份數統計與 Excel 匯出）  
+> **最後更新日期**：2026-12-07  
 > **產品名稱**：會簽通 — 會議手寫簽到系統（Meeting Attendance Sheet）  
 > **專案代號**：`meeting-attendance-sheet`
 
@@ -44,7 +44,7 @@
 | 樣式系統 | **Tailwind CSS v4** (`@tailwindcss/vite`) | 商務公文風 Slate + Navy (`#1e3a5f`) 設計系統與 `@media print` 列印樣式 |
 | 圖示庫 | **Lucide React** (`^0.546.0`) | 一致性線條風格介面圖示 |
 | QR Code 生成 | **qrcode** (`qrcode` + `@types/qrcode`) | 100% 前端離線生成高解析度 QR Code Data URL 與海報 Canvas 合成 |
-| Excel 處理 | **SheetJS (`xlsx` `^0.18.5`)** | 讀取 `.xlsx` / `.xls` / `.csv`、下載匯入範本、匯出雙工作表歸檔 `.xlsx` |
+| Excel 處理 | **ExcelJS (`exceljs`)** + RFC 4180 CSV 解析器 | 安全讀取 `.xlsx` / `.csv`（單檔上限 10 MB）、下載匯入範本、匯出防公式注入之雙工作表歸檔 `.xlsx` |
 | PDF 產製 | **jsPDF (`^4.2.1`)** + HTML5 Canvas | 以 241 DPI（`9.5 px/mm`）離屏 Canvas 繪製完美支援繁體中文與手寫簽名的多頁 A4 PDF |
 | PDF 防下載線上閱讀 | **PDF.js (`pdfjs-dist`)** + HTML5 Canvas | 離線 Worker 逐頁純畫布渲染 PDF、內嵌半透明個人浮水印、無原生下載／列印工具列 |
 | 雲端資料庫 | **Microsoft SharePoint Lists** | `Meetings`（會議主檔）與 `Attendees`（人員與簽到紀錄）兩張清單 |
@@ -93,8 +93,9 @@ flowchart LR
 | --- | --- |
 | `src/App.tsx` | 應用程式核心狀態容器、URL Hash 與 `sessionStorage` 啟動模式判定、多會議 CRUD、防抖／輪詢雲端同步、三種檢視模式切換、`CloudAuthError` 統一處理與 Toast 通知。 |
 | `src/types/meeting.ts` | 全域型別定義（`MeetingInfo`, `Attendee`, `MeetingRecord`, `CloudSyncConfig`, `AttendanceStats`, `UnitAttendanceStat`, `WorkspaceTab`, `AppViewMode`, `CheckInFilter`, `PenSettings`）與 `getAttendeeStatus()`。 |
-| `src/utils/cloudSync.ts` | 預設讀寫 URL 常數（`DEFAULT_READ_FLOW_URL` / `DEFAULT_WRITE_FLOW_URL`）、`CloudAuthError`、SharePoint 讀寫 API 封裝、欄位正規化、快速連線 `#connect=` 與會議分享 `#checkin=` / `#kiosk=` 編解碼工具。 |
-| `src/utils/excelUtils.ts` | Excel/CSV 解析（含智慧欄名對應與無表頭降級）、批次文字貼上解析、總體與各單位出席率計算、匯入範本下載、雙工作表歸檔 `.xlsx` 匯出。 |
+| `src/utils/cloudSync.ts` | 預設讀寫 URL 常數（`DEFAULT_READ_FLOW_URL` / `DEFAULT_WRITE_FLOW_URL`）、`CloudAuthError`、`CloudNetworkError`、`isRetryableCloudError`、15 秒逾時 `fetchWithTimeout`、SharePoint 讀寫 API 封裝、欄位正規化與 `#connect=` / `#checkin=` / `#kiosk=` 編解碼工具。 |
+| `src/utils/offlineQueue.ts` | 本機 `IndexedDB`（`huiqiantong_offline_db`）離線暫存佇列與最新雲端會議名單快取引擎（`pending_attendees` 以 `meetingCode::attendeeId` 自動去重、`cloud_snapshot` 斷網重整快取、`overlayPendingQueueOnMeetings` 防覆蓋疊加器）。 |
+| `src/utils/excelUtils.ts` | 以 `ExcelJS` 與 RFC 4180 解析 `.xlsx` / `.csv`（10 MB 上限與禁用舊版 `.xls`）、批次文字貼上解析、匯入範本下載、匯出防公式注入（`sanitizeExcelCell`）之雙工作表歸檔 `.xlsx` 與全系統總表。 |
 | `src/utils/pdfUtils.ts` | 241 DPI 離屏 Canvas A4 排版引擎，負責封面表頭、續頁表頭、手寫簽名影像等比嵌入、頁碼頁尾與 `jsPDF` 打包下載。 |
 | `src/data/sampleData.ts` | 預設示範會議資訊、12 位與會者名單與 3 組程式繪製示範手寫簽名，供初次本機模式體驗。 |
 | `src/utils/docStorage.ts` | 本機 `IndexedDB`（`huiqiantong_docs_db`）PDF 二進位檔案暫存、Base64 轉換、檔案大小格式化、預設截止時間推算與存取權限即時判定工具。 |
@@ -110,7 +111,10 @@ flowchart LR
 | `src/components/ReportExportView.tsx` | 全部名冊／僅已報到範圍切換、各單位出席率統計表、正式 A4 紙本樣式即時預覽、直接列印與 PDF / Excel 下載。 |
 | `src/components/AdminDashboardView.tsx` | 後臺管理總覽介面（全系統 5 欄 KPI、歷史會議搜尋／狀態與期間篩選／排序、封存與還原、單場快速 PDF/Excel 匯出與全系統會議總表 Excel 匯出）。 |
 | `src/components/CloudSyncView.tsx` | 精簡雲端同步設定表單（通行碼＋同步頻率）、可收合進階 URL 檢視／覆寫區、平板快速連線網址複製，以及 4 分頁互動式公司環境建置指南。 |
-| `src/components/ConfirmDialog.tsx` | 通用無障礙確認對話框（支援 ESC 關閉、危險操作紅色樣式）。 |
+| `src/components/CloneMeetingModal.tsx` | 例行會議一鍵複製對話框（自訂新會議名稱／日期／時間、可選是否帶入上次現場補登人員、自動清空舊簽名與狀態）。 |
+| `src/utils/attendanceStats.ts` | 零相依出席統計純函式（`computeAttendanceStats`、`computeUnitStats`），獨立拆分避免首屏載入 `xlsx` 套件。 |
+| `src/components/NativeDialog.tsx` | 通用原生 `<dialog>` 彈窗封裝（`showModal()` Top-layer、防背景捲動穿透、跨瀏覽器輕觸外部關閉降級）。 |
+| `src/components/ConfirmDialog.tsx` | 通用無障礙確認對話框（支援 ESC 關閉、危險操作預設聚焦取消鈕與紅色樣式）。 |
 
 ---
 
@@ -165,22 +169,27 @@ flowchart TD
    - 當會議數 `> 1` 時顯示刪除按鈕，點擊彈出二次確認視窗（顯示會議名稱與底下人員筆數）。
    - 刪除後自動切換至剩餘第一場會議；雲端模式下呼叫 `delete_meeting` 一併刪除會議與所屬人員。
 4. **編輯會議中繼資料**：
-   - 支援 7 個欄位：`title`（會議名稱）、`date`（日期，date input）、`time`（時間）、`location`（地點）、`host`（主持人）、`organizer`（主辦單位）、`notes`（備註）。
-   - 雲端模式下採 **700ms 防抖（Debounce）** 自動呼叫 `upsert_meeting`，避免連續打字造成過多 API 請求。
+   - 支援 8 個欄位：`title`（會議名稱）、`date`（日期，date input）、`time`（時間）、`location`（地點）、`host`（主持人）、`organizer`（主辦單位）、`notes`（備註）、`cateringInfo`（選填：餐飲資訊，與會者簽到完成後顯示）。
+   - 雲端模式下採 **700ms 防抖（Debounce）** 自動呼叫 `upsert_meeting`，避免連續打字造成過多 API 請求；並對未建置 `CateringInfo` 欄之現有 SharePoint 清單提供零改欄相容同步。
+5. **一鍵複製例行會議（`CloneMeetingModal`）**：
+   - 可於頂部會議切換列「複製會議」或後臺管理任一歷史會議（含已封存場次）點擊「複製」觸發。
+   - 彈出精簡視窗預填原資訊並將日期設為今日，供承辦人直接修改新會議名稱、日期與時間，並可勾選是否帶入上次的現場補登人員（預設僅帶入原正式名單）。
+   - 確認建立後自動沿用地點、主持人、主辦單位、備註、浮水印設定與名單，自動清空所有舊簽名／報到時間／請假／未到／代理紀錄（不複製舊 PDF 文件），並於防覆蓋寫入鎖保護下同步至 SharePoint。
 
 ### FR-02：與會名單匯入與管理（`SetupView`）
 1. **匯入模式選擇**：支援「**覆蓋現有名單**（`replace`）」與「**追加至後方**（`append`）」兩種模式。
-2. **檔案拖曳與選檔匯入（`.xlsx` / `.xls` / `.csv`）**：
+2. **檔案拖曳與選檔匯入（`.xlsx` / `.csv`，單檔上限 10 MB）**：
    - **多工作表智慧偵測**：若檔案含多個工作表且名稱包含 `會議` / `meeting` / `info`，自動解析第一張工作表（兩欄鍵值對）更新會議基本資訊；另尋名稱含 `人員` / `名冊` / `名單` / `attendee` 之工作表解析名單。
    - **彈性欄位對應**：不區分大小寫與空白，自動辨識：
      - 姓名：`姓名`, `名字`, `與會人員`, `人員姓名`, `報到人`, `name`, `fullname`, `attendee`
      - 單位：`單位`, `所屬單位`, `部門`, `機關`, `公司`, `機構`, `unit`, `department`, `organization`, `org`, `company`（缺漏預設為 `未填寫單位`）
      - 職稱：`職稱`, `職位`, `頭銜`, `title`, `role`, `position`（選填）
-   - **無表頭降級解析**：若未偵測到標準表頭，自動降級讀取第 1 欄為姓名、第 2 欄為單位、第 3 欄為職稱，並略過疑似標題列。
+     - 餐點：`餐點`, `餐飲`, `飲食`, `便當`, `葷素`, `用餐`, `飲食需求`, `餐點需求`, `meal`, `diet`, `catering`, `food`（選填）
+   - **無表頭降級解析**：若未偵測到標準表頭，自動降級讀取第 1 欄為姓名、第 2 欄為單位、第 3 欄為職稱、第 4 欄為餐點，並略過疑似標題列。
    - 雲端模式下先同步會議資訊（若有），再呼叫 `import_attendees` 批次寫入並重拉最新狀態以取得各筆 `spItemId`。
-3. **下載 Excel 匯入範本**：產製 `會議簽到匯入範本.xlsx`，包含「會議資訊」與「與會人員名冊」雙工作表與範例資料。
-4. **批次文字貼上**：每行一位，支援 Tab、半形／全形逗號、斜線 `/`、直線 `|` 分隔（`姓名, 單位, 職稱`），自動略過標題列。
-5. **單筆管理**：支援快速新增人員（姓名＊、單位＊、職稱選填）、表格內行內編輯（單位／姓名／職稱）與刪除人員；每項異動即時同步至 SharePoint。
+3. **下載 Excel 匯入範本**：產製 `會議簽到匯入範本.xlsx`，包含「會議資訊（含餐飲資訊）」與「與會人員名冊（含餐點範例）」雙工作表與範例資料。
+4. **批次文字貼上**：每行一位，支援 Tab、半形／全形逗號、斜線 `/`、直線 `|` 分隔（`姓名, 單位, 職稱, 餐點`），自動略過標題列。
+5. **單筆管理與餐點統計**：支援快速新增人員（姓名＊、單位＊、職稱選填、餐點提供 `葷食`/`素食`/`不需用餐` 快選或自訂輸入）、表格內行內編輯與刪除人員；若名單含餐點資料，自動於表格上方顯示各餐點之總計與已報到實領份數。
 6. **批次重設操作**：
    - **清除全部簽名**（需確認）：保留名單，將所有人員狀態重設為 `pending` 並清空簽名與時間，雲端模式逐筆同步更新。
    - **還原示範資料**（需確認）：僅限本機模式使用（雲端模式會提示阻擋，避免覆寫正式資料）。
@@ -204,7 +213,13 @@ flowchart TD
    - 提供三態切換器：「已報到／簽名」、「請假」、「未到」。
    - **防呆保護**：若人員目前為 `checked_in`（已有手寫簽名），切換為「請假」、「未到」或點「取消報到」時皆會彈出 `ConfirmDialog` 確認，防止誤刪既有簽名。
    - **請假／未到事由面板**：提供文字備註輸入框（雲端模式 700ms 防抖自動同步），請假模式額外提供 5 個一鍵預設標籤：`公假`、`公差`、`事假`、`病假`、`派員代理`。
-   - **報到後加速動線**：簽名完成後顯示已歸檔簽名預覽、報到時間、「重新簽名」、「取消報到」與一鍵切換「下一位：○○○（待報到）」。
+   - **報到後加速動線與餐飲提醒**：簽名完成後顯示已歸檔簽名預覽、報到時間、該人員個人餐點與會議餐飲資訊提醒（未設定則自動隱藏，方便工作人員現場核對發餐）、「重新簽名」、「取消報到」與一鍵切換「下一位：○○○（待報到）」。
+4. **代理出席登記（三端同步支援）**：
+   - 管理櫃檯（`CheckInView`）、手機掃碼（`SelfCheckInView`）與公用平板（`TabletKioskView`）皆於簽名區提供「由他人代理出席（代簽）」切換開關，勾選後必填「代理人姓名」並可選填「代理人職稱／部門」，由代理人手寫簽名完成報到。
+   - 代理出席計入「實到人數（附註含代理 X 人）」與「出席率」，不重複計入應到人數；取消報到或改標請假／未到時自動清除代理欄位。
+   - 手機端代理簽到後，會議文件浮水印自動帶入「`代理人姓名（代 原與會者姓名）`」。
+   - PDF 簽到冊與預覽表標註「代理報到」與「`代：代理人姓名（職稱）`」；Excel 報到名冊狀態標示「`已報到（代理）`」並於備註記錄代理人，摘要表增列「其中代理人數」。
+   - **SharePoint 零改欄相容**：寫入除傳送 `ProxyName` / `ProxyTitle` 外，亦自動於已報到列之 `StatusNote` 寫入 `代理：姓名（職稱）` 作為降級備份，不改現有 SharePoint 欄位結構亦可跨裝置同步。
 
 ### FR-04：高解析度手寫簽名板（`SignaturePad`）
 1. **跨輸入裝置支援**：使用標準 **Pointer Events**（`onPointerDown` / `onPointerMove` / `onPointerUp` / `onPointerCancel` + `setPointerCapture`），搭配 CSS `touch-action: none` 防止手指書寫時誤觸頁面捲動，完整支援滑鼠、手指觸控、Apple Pencil 與觸控筆。
@@ -241,7 +256,7 @@ flowchart TD
 2. **三步驟流程**：
    - **步驟 1（尋找姓名）**：大尺寸搜尋框（支援姓名／單位／職稱）、`全部 / 待報到 / 已報到` 篩選、觸控友善名單卡片（最小高度 `68px`），並提供「現場補登」摺疊表單供未預先列冊者自行補登後直接進入簽名。
    - **步驟 2（手寫簽名）**：頂部顯示「返回名單」與所選姓名／單位／職稱供本人核對；若尚未簽到顯示全寬 `SignaturePad` 與「確認送出簽名報到」按鈕（送出中顯示 spinner 並等待 SharePoint 寫入結果）；若已報到則顯示已歸檔簽名與報到時間，「需要重新簽名」須經二次確認。
-   - **步驟 3（簽到成功回執）**：寫入成功後切換至綠色確認卡片，呈現會議名稱、報到人員、單位職稱、精確簽到時間與已送出簽名預覽，並提供「返回會議名單」按鈕（同時觸發名單更新）。
+   - **步驟 3（簽到成功回執與餐飲領取資訊）**：寫入成功後切換至綠色確認卡片，呈現會議名稱、報到人員、單位職稱、精確簽到時間與已送出簽名預覽；若本場會議設有共用餐飲說明或該員有個人餐點偏好（如 `葷食`/`素食`/`不需用餐`），自動於回執卡與已報到狀態頁呈現專屬「**餐飲領取資訊**」卡片（未設定時完全隱藏），並提供「返回會議名單」按鈕。
 3. **容錯狀態**：支援初次載入中畫面、找不到對應會議代碼提示（含重新載入與輸入通行碼按鈕）。
 
 ### FR-07：公用平板簽到模式（`TabletKioskView`）
@@ -251,11 +266,11 @@ flowchart TD
    - 左側預設篩選「待報到」（全數報到完成時自動切回「全部名單」），支援搜尋與現場補登。
    - 右側提供大面積 `SignaturePad` 與「確認完成簽到」主按鈕（高度 `50px`）。
    - 送出並寫入雲端成功後，自動清空搜尋框與選取狀態，於右側顯示 3 秒綠色歡迎橫幅「**○○○ 已完成簽到！**」，準備迎接下一位與會者；點選下一位姓名即可立即開始。
-4. **防誤退出保護**：點擊右上角「退出公用模式」須經 `ConfirmDialog` 確認才返回管理介面並清除 `sessionStorage` 鎖定狀態。
+4. **防誤退出與通行碼鎖保護**：雲端模式下點擊右上角「退出公用模式」（或找不到會議時的「返回管理模式」）須經原生 `<dialog>` 驗證**公司通行碼**方可解鎖返回管理介面並清除 `sessionStorage` 鎖定狀態（純本機體驗模式則維持一般確認視窗）；若尚有待補傳離線紀錄亦會同步提醒。
 
 ### FR-08：報表預覽、列印與多格式匯出（`ReportExportView`）
 1. **範圍切換**：支援切換「全部名冊」或「僅已報到」，即時反映於 A4 預覽表與 PDF 匯出（頂部導覽列「匯出 PDF 簽到冊」快捷按鈕固定匯出全部名冊）。
-2. **各單位出席統計表**：依單位自動彙總應到、實到、請假、未到人數與出席率，排序規則為「應到人數由高至低，相同則依繁體中文筆畫排序」。
+2. **各單位出席統計與餐飲份數統計**：依單位自動彙總應到、實到、請假、未到人數與出席率；若本場會議設有餐點資料，另顯示「**餐飲份數統計**」卡片（各餐點名單總計與已報到實領份數）。
 3. **正式 A4 預覽與瀏覽器列印**：提供商務公文版型預覽（深藍頁頂飾條、6 格會議中繼資料表、5 欄統計橫幅、序號／單位／姓名職稱／報到時間／手寫簽名 5 欄表格），搭配 `@media print` 隱藏 `.no-print` 操作列直接列印。
 4. **多頁 A4 PDF 簽到冊（`pdfUtils.ts`）**：
    - A4 直式（`210×297 mm`）、邊距 `14 mm`、內容寬 `182 mm`、解析度 `9.5 px/mm`（約 241 DPI）。
@@ -264,8 +279,8 @@ flowchart TD
    - 每頁底部自動繪製產製時間與「第 X 頁 / 共 Y 頁」。
    - 輸出檔名：`<會議名稱>_<日期>_簽到冊.pdf`。
 5. **雙工作表 Excel 歸檔（`excelUtils.ts`）**：
-   - 工作表 1「**報到名冊**」：8 欄（序號、單位、姓名、職稱、報到狀態、報到／異動時間、簽名狀態、備註）。
-   - 工作表 2「**會議與出席摘要**」：會議資訊區塊 ＋ 出席率統計摘要 ＋ 各單位出席統計明細。
+   - 工作表 1「**報到名冊**」：9 欄（序號、單位、姓名、職稱、餐點、報到狀態、報到／異動時間、簽名狀態、備註）。
+   - 工作表 2「**會議與出席摘要**」：會議資訊區塊（含餐飲資訊）＋ 出席率統計摘要 ＋ 各單位出席統計明細 ＋ 餐飲份數統計（名單總計／已報到實領）。
    - 輸出檔名：`<會議名稱>_<日期>_報到清單.xlsx`。
 
 ### FR-09：會前 PDF 會議文件管理與防下載線上閱讀（`SetupView` / `CheckInView` / `SelfCheckInView` / `SecurePdfViewer`）
@@ -309,6 +324,12 @@ flowchart TD
    - **寫入鎖與冷卻期**：凡有任何雲端寫入進行中（`inFlightWritesRef > 0`）、防抖計時器待執行或寫入完成後 2.5 秒冷卻期內，自動略過背景輪詢。
    - **版本序號（`writeEpochRef`）過期丟棄**：若背景輪詢已發出但在回應前使用者有新增或編輯操作，系統自動丟棄該次過期回應，徹底避免新會議或輸入內容被覆蓋洗掉。
    - **可見度偵測**：定時輪詢僅在 `document.visibilityState === 'visible'` 且無進行中請求時觸發。
+5. **斷網離線暫存與自動補傳（Offline Queue & Snapshot Cache，涵蓋全三端）**：
+   - **全端共用保護**：管理櫃檯（`CheckInView` / `MeetingSwitcherBar`）、公用平板（`TabletKioskView`）與手機掃碼（`SelfCheckInView`）共用 `pushAttendeeToCloud` 寫入管線。凡遇到離線（`navigator.onLine === false`）、連線失敗、15 秒逾時或暫時性伺服器錯誤（HTTP `429` / `5xx`），自動將該筆簽到／補登／代理／狀態異動寫入 IndexedDB（`huiqiantong_offline_db` 的 `pending_attendees`），以 `${meetingCode}::${attendee.id}` 為鍵自動去重（例如現場補登後緊接著手寫簽名或離線重簽，只保留最新完整紀錄）。
+   - **通行碼過期不掉單**：若寫入瞬間遇 HTTP `401/403`（`CloudAuthError`），亦會先將該筆簽到暫存於 IndexedDB 再彈出通行碼視窗，重新驗證成功後立即自動補傳。
+   - **離線會議名單快取（`cloud_snapshot`）**：每次雲端同步或異動皆自動將最新會議與名單快照存於 IndexedDB，即使斷網期間誤觸重新整理，重新載入後仍可立即還原會議名單並疊加所有未補傳簽名。
+   - **先補傳再拉取（Flush-Before-Pull）與疊加保護**：網路恢復（`online` 事件）、每 10 秒背景重試或手動點「立即同步」／「待補傳 N 筆」時，皆依 FIFO 順序補傳至 SharePoint；拉取遠端資料前必先嘗試補傳，且 `applyRemoteMeetings` 恆透過 `overlayPendingQueueOnMeetings()` 疊加未補傳紀錄，絕不被舊資料覆蓋。
+   - **三端即時狀態回饋**：離線時頁首顯示琥珀色「目前離線 · 自動暫存」徽章與「待補傳 N 筆」一鍵補傳按鈕；公用平板簽名完成 3 秒畫面與手機成功回執皆明確告知「已暫存於本機，恢復連線後自動補傳」；公用平板退出時若仍有待補傳紀錄，確認視窗會主動提醒。
 
 ### FR-11：後臺管理 — 全系統會議紀錄與使用統計（`AdminDashboardView`）
 1. **入口與權限**：位於頂部導覽列「**後臺管理**」（`admin` 分頁），通過公司通行碼進入管理介面即可檢視；手機自助模式與公用平板模式完全隔離不可見。
@@ -382,8 +403,10 @@ export interface CloudSyncConfig {
 | `localStorage` | `huiqiantong_meeting_checkin_v1` | 舊版單場會議相容鍵值，初次載入若無 v2 資料會自動遷移至 v2。 |
 | `localStorage` | `huiqiantong_cloud_config_v1` | 儲存 `CloudSyncConfig`（啟用狀態、通行碼、輪詢頻率與選填自訂 URL 覆寫）。 |
 | `sessionStorage` | `huiqiantong_session_mode_v1` | 紀錄當前分頁鎖定模式 `{ mode: 'self_checkin' \| 'tablet_kiosk', meetingId }`，防止重新整理跳回管理介面。 |
+| `sessionStorage` | `huiqiantong_session_cloud_config_v1` | 隔離儲存手機掃碼（`#checkin=`）與公用平板（`#kiosk=`）取得之當次工作階段雲端連線設定，不寫入 `localStorage`，關閉分頁即清除。 |
 | `sessionStorage` | `huiqiantong_self_identity_v1` | 紀錄手機自助模式已驗證簽到之與會者身分 `{ meetingId, attendeeId, name, unit }`，用於解鎖會議文件與浮水印顯示。 |
 | `IndexedDB` | `huiqiantong_docs_db` (`pdf_files`) | 儲存本機模式與上傳快取之 PDF 文件二進位內容（`ArrayBuffer`），以 `docId` 為鍵，刪除文件或會議時同步清理。 |
+| `IndexedDB` | `huiqiantong_offline_db` (`pending_attendees` / `cloud_snapshot`) | `pending_attendees` 儲存斷網待補傳之簽到／補登紀錄（鍵 `${meetingCode}::${attendee.id}` 自動去重，含簽名 PNG）；`cloud_snapshot` 快取最新雲端會議清單供斷網重整時還原。 |
 
 ### 6.3 SharePoint Lists 資料庫結構
 
@@ -473,28 +496,33 @@ export interface CloudSyncConfig {
 
 | Hash 前綴 | JSON 載荷結構 | 用途 |
 | --- | --- | --- |
-| `#connect=<b64>` | `{ p: passcode, i: pollIntervalSec, r?: customReadUrl, w?: customWriteUrl }` | 管理端／多台裝置快速配對連線 |
-| `#checkin=<b64>` | `{ m: meetingId, p?: passcode, r?: customReadUrl, w?: customWriteUrl }` | 手機掃碼自助簽到（鎖定單場會議） |
-| `#kiosk=<b64>` | `{ m: meetingId, p?: passcode, i?: pollIntervalSec, r?: customReadUrl, w?: customWriteUrl }` | 公用平板簽到模式（鎖定單場會議） |
+| `#connect=<b64>` | `{ p: passcode, i: pollIntervalSec }` | 管理端／多台裝置快速配對連線（不接受端點 URL 覆寫） |
+| `#checkin=<b64>` | `{ m: meetingId, p?: passcode }` | 手機掃碼自助簽到（鎖定單場會議，憑證僅存 `sessionStorage`） |
+| `#kiosk=<b64>` | `{ m: meetingId, p?: passcode, i?: pollIntervalSec }` | 公用平板簽到模式（鎖定單場會議，憑證僅存 `sessionStorage`） |
 
 ---
 
 ## 8. 非功能性需求（Non-Functional Requirements）
 
 ### 8.1 安全性與機密保護
-- **原始碼零機密**：正式 Power Automate HTTP Trigger URL 與公司通行碼絕不寫入公開 Git 儲存庫；`.gitignore` 已忽略 `.env*`（僅保留 `.env.example`），正式部署透過 GitHub Actions Secrets 注入。
-- **網址列清理**：透過 `#connect=`、`#checkin=`、`#kiosk=` 傳遞通行碼時，頁面載入瞬間即從瀏覽器網址列移除 Hash。
-- **最小權限介面隔離**：手機自助模式（`self_checkin`）與公用平板模式（`tablet_kiosk`）在 UI 層級完全隱藏會議刪除、名單編輯、清除簽名、請假／未到標記與報表匯出功能。
+- **原始碼零機密與無 `innerHTML`**：正式 Power Automate HTTP Trigger URL 與公司通行碼絕不寫入公開 Git 儲存庫；`.gitignore` 已忽略 `.env*`（僅保留 `.env.example`），正式部署透過 GitHub Actions Secrets 注入；全專案零 `innerHTML` / `dangerouslySetInnerHTML` / `eval()`，且進階設定 placeholder 不暴露預設端點之 SAS 簽章。
+- **防端點劫持與白名單驗證**：全面移除 `#connect=`、`#checkin=`、`#kiosk=` 網址 Hash 的自訂 URL 覆寫欄位，並於 `validateFlowUrl()` 強制檢查所有讀取／寫入端點須為 `https://` 且屬於合法 Microsoft Power Automate / Azure Logic Apps 網域白名單（`*.logic.azure.com`、`*.powerplatform.com`、`*.flow.microsoft.com` 或建置期預設常數）。
+- **掃碼憑證與離線快取最小權限隔離**：頁面載入瞬間即從瀏覽器網址列移除 Hash；手機自助（`self_checkin`）與公用平板（`tablet_kiosk`）掃碼取得之連線設定僅存於當次分頁的 `sessionStorage`（不寫入 `localStorage`），且 IndexedDB `cloud_snapshot` 僅快取該單一鎖定會議，不留存全公司其他會議紀錄。
+- **介面隔離與公用平板退出鎖**：手機自助模式移除「返回主系統」入口；公用平板模式於雲端同步狀態下退出管理介面須輸入正確**公司通行碼**驗證。
+- **Excel 公式注入防護與安全解析**：改用 `exceljs` 取代存在高風險弱點之舊版 `xlsx@0.18.5`（限制匯入 `.xlsx`/`.csv` 且單檔 ≤ 10 MB），所有匯出文字儲存格皆經 `sanitizeExcelCell()` 防範 `=`, `+`, `-`, `@` 公式注入。
+- **生產環境 CSP 與精簡相依**：`index.html` 採 `referrer="no-referrer"`，`vite.config.ts` 於正式建置自動注入嚴格 `Content-Security-Policy`（限定 `script-src 'self'`、`object-src 'none'` 與 Microsoft Power Automate `connect-src`）；已移除未使用的後端／範本相依套件縮小攻擊面。
 
 ### 8.2 效能與擴充容量
+- **程式碼拆分（Code-Splitting）**：採 `React.lazy()` 與動態 `import()` 拆分各分頁視圖、彈窗及重型套件（`jsPDF`、`xlsx`、`pdfjs-dist`、`qrcode`），主初始腳本控制在約 `280 KB`（gzip `~88 KB`，較合併前縮減逾 84%），確保手機掃碼快速開啟。
 - **簽名圖容量控制**：透過自動裁切與寬度上限 `480px`，確保每筆簽名 PNG Data URL 低於 `20KB`，滿足 SharePoint 單欄 `64KB` 上限且加速多機輪詢傳輸。
 - **流量節制**：文字連續編輯採 `700ms` Debounce；定時輪詢偵測 `document.visibilityState === 'visible'` 且具請求重入鎖（`isSyncingRef`）。
 - **大名單支援**：建置指南明確建議 SharePoint `Get items` 開啟分頁上限 `5000` 筆，可同時承載數十場會議與數千筆報到紀錄。
 
 ### 8.3 響應式、觸控與無障礙設計
-- **響應式斷點**：支援手機直式（`self_checkin` 單欄）、平板橫／直式（`tablet_kiosk` 與 `CheckInView` 雙欄）與桌面寬螢幕（最大寬度 `1360px` / `1400px`）。
-- **觸控友善**：所有主要按鈕與清單項目符合 `min-h-[38px]` 至 `min-h-[72px]` 觸控目標高度，簽名區禁止觸控滾動干擾（`touch-action: none`）。
-- **數值排版與無障礙**：所有時間、序號與出席率採用 `tabular-nums` 等寬數字防跳動；對話框具備 `role="dialog"`、`aria-modal="true"`、ESC 關閉與鍵盤焦點外框；通知提示具備 `role="status"` 與 `aria-live="polite"`。
+- **響應式與安全區適配**：支援手機直式（`self_checkin` 單欄）、平板橫／直式（`tablet_kiosk` 與 `CheckInView` 雙欄）與桌面寬螢幕（最大寬度 `1360px` / `1400px`）；透過 `viewport-fit=cover`、`env(safe-area-inset-*)` 與 `scroll-padding-top` 避免瀏海、底部手勢列與吸頂導覽列遮擋內容或焦點。
+- **原生對話框與防捲動穿透**：全部 5 個彈窗採用原生 `<dialog>` 搭配 `showModal()`，以 `overscroll-behavior: contain` 防止背景穿透捲動，無需手動實作焦點鎖，並自動歸還焦點。
+- **觸控與排版最佳化**：所有主要按鈕與清單項目符合 `min-h-[38px]` 至 `min-h-[72px]` 觸控目標高度，簽名區禁止觸控滾動干擾（`touch-action: none`）；標題套用 `text-wrap: balance`、內文套用 `text-wrap: pretty` 並支援 `prefers-reduced-motion`。
+- **無障礙與安全標頭**：提供鍵盤「跳至主要內容」Skip Link、隨分頁與會議切換自動更新 `document.title`、導覽列 `aria-current="page"`、表格 `<th scope="col">` 與鍵盤可捲動區；`index.html` 配置 `strict-origin-when-cross-origin` Referrer 政策與外部字型 `referrerpolicy="no-referrer"`。
 
 ### 8.4 建置與部署環境
 - **Node.js**：建議 Node.js v22 LTS 或以上（CI 工作流程採用 `node-version: 22`）。
@@ -528,6 +556,6 @@ export interface CloudSyncConfig {
 ## 10. 未來可擴充方向（Roadmap 建議）
 
 - **進階防代簽／防誤簽機制**：可選開啟「手機簽到前驗證工號／手機末三碼」或「同一手機裝置限簽一次」防呆選項。
-- **公用平板退出密碼鎖**：退出 `TabletKioskView` 時可選擇要求輸入公司通行碼，避免現場與會者自行點選退出。
+- **第二階段前後端雙層權限分離（Power Automate 升級）**：將管理員通行碼與每場會議獨立簽到權杖（`MeetingToken`）分離，並於 Read Flow 針對手機／平板端只回傳單場名單，進一步落實伺服器端個資最小化。
 - **會議層級 Read Flow 篩選**：當年度累積超過數百場會議時，於 Read Flow 支援傳入可選 `meetingCode` 參數，讓手機掃碼只下載該場會議名單以進一步提升載入速度。
-- **離線佇列補償（PWA）**：現場短暫斷網時將簽名暫存於 IndexedDB，恢復連線後自動補送至 SharePoint。
+- **完整 PWA 離線外殼快取（Service Worker）**：目前已完成斷網期間簽到紀錄 IndexedDB 暫存補傳與名單快取；未來可進一步加入 Service Worker，讓完全無網路時也能全新開啟網頁外殼。

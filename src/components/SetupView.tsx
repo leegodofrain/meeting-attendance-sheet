@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Clock,
   Download,
@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
+  Utensils,
 } from 'lucide-react';
 import {
   getAttendeeStatus,
@@ -20,11 +21,7 @@ import {
   type MeetingDocument,
   type MeetingInfo,
 } from '../types/meeting';
-import {
-  downloadImportTemplate,
-  parseBulkText,
-  parseImportFile,
-} from '../utils/excelUtils';
+import { computeMealStats } from '../utils/attendanceStats';
 import {
   deriveDefaultDocAccessEnd,
   formatFileSize,
@@ -42,12 +39,15 @@ interface SetupViewProps {
   docAccess: MeetingDocAccessPolicy;
   onUpdateMeeting: (meeting: MeetingInfo) => void;
   onImportRoster: (
-    rows: Array<{ name: string; unit: string; title?: string }>,
+    rows: Array<{ name: string; unit: string; title?: string; mealPreference?: string }>,
     mode: 'replace' | 'append',
     importedMeeting?: Partial<MeetingInfo>
   ) => void;
-  onAddAttendee: (name: string, unit: string, title?: string) => void;
-  onUpdateAttendee: (id: string, patch: Partial<Pick<Attendee, 'name' | 'unit' | 'title'>>) => void;
+  onAddAttendee: (name: string, unit: string, title?: string, mealPreference?: string) => void;
+  onUpdateAttendee: (
+    id: string,
+    patch: Partial<Pick<Attendee, 'name' | 'unit' | 'title' | 'mealPreference'>>
+  ) => void;
   onDeleteAttendee: (id: string) => void;
   onUploadDocument: (file: File) => Promise<void>;
   onDeleteDocument: (docId: string) => void;
@@ -91,16 +91,20 @@ export function SetupView({
   const [newName, setNewName] = useState('');
   const [newUnit, setNewUnit] = useState('');
   const [newTitle, setNewTitle] = useState('');
+  const [newMeal, setNewMeal] = useState('');
 
   // Inline editing state
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editDraft, setEditDraft] = useState({ name: '', unit: '', title: '' });
+  const [editDraft, setEditDraft] = useState({ name: '', unit: '', title: '', mealPreference: '' });
+
+  const mealStats = useMemo(() => computeMealStats(attendees), [attendees]);
 
   // Confirmation dialogs
   const [confirmAction, setConfirmAction] = useState<'clearSignatures' | 'resetSample' | null>(null);
 
   const handleFileProcess = async (file: File) => {
     try {
+      const { parseImportFile } = await import('../utils/excelUtils');
       const parsed = await parseImportFile(file);
       if (parsed.attendees.length === 0 && !parsed.meeting) {
         onNotify('檔案中未偵測到有效的姓名或單位欄位，建議先下載匯入範本。', 'error');
@@ -115,8 +119,11 @@ export function SetupView({
         );
       }
       onNotify(msgParts.join('，'), 'success');
-    } catch {
-      onNotify('檔案讀取失敗，請確認格式為 .xlsx、.xls 或 .csv。', 'error');
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : '檔案讀取失敗，請確認格式為 .xlsx 或 .csv。',
+        'error'
+      );
     } finally {
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
@@ -124,7 +131,8 @@ export function SetupView({
     }
   };
 
-  const handleBulkImport = () => {
+  const handleBulkImport = async () => {
+    const { parseBulkText } = await import('../utils/excelUtils');
     const parsed = parseBulkText(bulkText);
     if (parsed.length === 0) {
       onNotify('請輸入至少一筆「姓名, 單位」格式資料。', 'error');
@@ -139,15 +147,25 @@ export function SetupView({
     );
   };
 
+  const handleDownloadTemplate = async () => {
+    try {
+      const { downloadImportTemplate } = await import('../utils/excelUtils');
+      await downloadImportTemplate();
+    } catch {
+      onNotify('下載匯入範本失敗，請稍後再試。', 'error');
+    }
+  };
+
   const handleManualAdd = (e: React.FormEvent) => {
     e.preventDefault();
     const name = newName.trim();
     const unit = newUnit.trim();
     if (!name || !unit) return;
-    onAddAttendee(name, unit, newTitle.trim() || undefined);
+    onAddAttendee(name, unit, newTitle.trim() || undefined, newMeal.trim() || undefined);
     setNewName('');
     setNewUnit('');
     setNewTitle('');
+    setNewMeal('');
     onNotify(`已新增與會人員「${name}」`, 'success');
   };
 
@@ -157,6 +175,7 @@ export function SetupView({
       name: att.name,
       unit: att.unit,
       title: att.title ?? '',
+      mealPreference: att.mealPreference ?? '',
     });
   };
 
@@ -167,6 +186,7 @@ export function SetupView({
       name: editDraft.name.trim(),
       unit: editDraft.unit.trim(),
       title: editDraft.title.trim() || undefined,
+      mealPreference: editDraft.mealPreference.trim() || undefined,
     });
     setEditingId(null);
   };
@@ -353,6 +373,26 @@ export function SetupView({
               value={meeting.notes}
               onChange={(e) => onUpdateMeeting({ ...meeting, notes: e.target.value })}
               placeholder="選填備註事項"
+              className="mt-1.5 min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
+            />
+          </div>
+
+          <div className="sm:col-span-2 lg:col-span-3">
+            <label
+              htmlFor="meeting-catering"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700"
+            >
+              <Utensils className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+              餐飲資訊（與會者簽到完成後顯示，選填）
+            </label>
+            <input
+              id="meeting-catering"
+              type="text"
+              value={meeting.cateringInfo ?? ''}
+              onChange={(e) =>
+                onUpdateMeeting({ ...meeting, cateringInfo: e.target.value || undefined })
+              }
+              placeholder="例如：會後 12:00 於報到處領取便當與茶飲（若未填寫且人員無餐點設定則不顯示）"
               className="mt-1.5 min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
             />
           </div>
@@ -600,13 +640,13 @@ export function SetupView({
               與會人員名單匯入與管理
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              支援直接匯入 Excel（.xlsx / .xls）或 CSV 檔案（含「姓名」、「單位」、「職稱」欄位），亦可批次貼上或逐筆編輯。
+              支援直接匯入 Excel（.xlsx）或 CSV 檔案（單檔上限 10 MB，含「姓名」、「單位」、「職稱」欄位），亦可批次貼上或逐筆編輯。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={downloadImportTemplate}
+              onClick={() => void handleDownloadTemplate()}
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
@@ -686,7 +726,7 @@ export function SetupView({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".xlsx,.xls,.csv"
+                accept=".xlsx,.csv"
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
@@ -709,14 +749,14 @@ export function SetupView({
         {showBulkPaste && (
           <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
             <label htmlFor="bulk-paste-input" className="block text-xs font-medium text-slate-700">
-              批次貼上名單（每行一位，以逗號、斜線或 Tab 分隔：姓名, 單位, 職稱）
+              批次貼上名單（每行一位，以逗號、斜線或 Tab 分隔：姓名, 單位, 職稱, 餐點）
             </label>
             <textarea
               id="bulk-paste-input"
               rows={5}
               value={bulkText}
               onChange={(e) => setBulkText(e.target.value)}
-              placeholder={`王小明, 資訊發展局, 資深工程師\n林美華, 企劃處, 專員\n陳志強, 財務室`}
+              placeholder={`王小明, 資訊發展局, 資深工程師, 葷食\n林美華, 企劃處, 專員, 素食\n陳志強, 財務室`}
               className="mt-2 w-full rounded-lg border border-slate-300 bg-white p-3 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
             />
             <div className="mt-3 flex items-center justify-end gap-2">
@@ -729,7 +769,7 @@ export function SetupView({
               </button>
               <button
                 type="button"
-                onClick={handleBulkImport}
+                onClick={() => void handleBulkImport()}
                 className="min-h-[38px] rounded-lg bg-[#1e3a5f] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#152a46] whitespace-nowrap shrink-0"
               >
                 確認匯入（{importMode === 'replace' ? '覆蓋' : '追加'}）
@@ -739,6 +779,12 @@ export function SetupView({
         )}
 
         {/* Quick Single Attendee Add Form */}
+        <datalist id="meal-preset-options">
+          <option value="葷食" />
+          <option value="素食" />
+          <option value="不需用餐" />
+        </datalist>
+
         <form
           onSubmit={handleManualAdd}
           className="mt-5 flex flex-col gap-2.5 border-t border-slate-200 pt-5 sm:flex-row sm:items-center"
@@ -757,13 +803,21 @@ export function SetupView({
             value={newUnit}
             onChange={(e) => setNewUnit(e.target.value)}
             placeholder="單位 *"
-            className="min-h-[40px] flex-[1.4] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
+            className="min-h-[40px] flex-[1.3] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
           />
           <input
             type="text"
             value={newTitle}
             onChange={(e) => setNewTitle(e.target.value)}
             placeholder="職稱（選填）"
+            className="min-h-[40px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
+          />
+          <input
+            type="text"
+            list="meal-preset-options"
+            value={newMeal}
+            onChange={(e) => setNewMeal(e.target.value)}
+            placeholder="餐點（葷食／素食／選填）"
             className="min-h-[40px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
           />
           <button
@@ -775,23 +829,49 @@ export function SetupView({
           </button>
         </form>
 
+        {/* Live Meal Preference Count Summary */}
+        {mealStats.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200/80 bg-amber-50/60 px-3.5 py-2.5 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-amber-900">
+              <Utensils className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
+              餐點統計：
+            </span>
+            {mealStats.map((m) => (
+              <span
+                key={m.meal}
+                className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-white px-2.5 py-0.5 font-medium text-slate-700 tabular-nums"
+              >
+                <span>{m.meal}</span>
+                <strong className="font-mono text-amber-900">{m.total}</strong>
+                <span className="text-[11px] text-slate-400">（已到 {m.attended}）</span>
+              </span>
+            ))}
+          </div>
+        )}
+
         {/* Roster Management Table */}
-        <div className="mt-5 overflow-x-auto rounded-lg border border-slate-200">
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="與會人員名冊管理表格"
+          className="mt-5 overflow-x-auto rounded-lg border border-slate-200 focus-visible:outline-2 focus-visible:outline-[#1e3a5f]"
+        >
           <table className="w-full border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                <th className="w-14 px-4 py-3 text-center">序號</th>
-                <th className="px-4 py-3">單位</th>
-                <th className="px-4 py-3">姓名</th>
-                <th className="px-4 py-3">職稱</th>
-                <th className="px-4 py-3">報到狀態</th>
-                <th className="w-36 px-4 py-3 text-right">操作</th>
+                <th scope="col" className="w-14 px-4 py-3 text-center">序號</th>
+                <th scope="col" className="px-4 py-3">單位</th>
+                <th scope="col" className="px-4 py-3">姓名</th>
+                <th scope="col" className="px-4 py-3">職稱</th>
+                <th scope="col" className="px-4 py-3">餐點</th>
+                <th scope="col" className="px-4 py-3">報到狀態</th>
+                <th scope="col" className="w-36 px-4 py-3 text-right">操作</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {attendees.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center text-sm text-slate-500">
+                  <td colSpan={7} className="px-4 py-12 text-center text-sm text-slate-500">
                     目前名單為空，請上傳 Excel / CSV 檔案或於上方手動新增與會人員。
                   </td>
                 </tr>
@@ -837,6 +917,34 @@ export function SetupView({
                           />
                         ) : (
                           att.title || '—'
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        {isEditing ? (
+                          <input
+                            type="text"
+                            list="meal-preset-options"
+                            value={editDraft.mealPreference}
+                            onChange={(e) =>
+                              setEditDraft((d) => ({ ...d, mealPreference: e.target.value }))
+                            }
+                            placeholder="葷食／素食"
+                            className="min-h-[34px] w-full min-w-[96px] rounded border border-slate-300 px-2.5 py-1 text-sm focus:border-[#1e3a5f] focus:outline-none"
+                          />
+                        ) : att.mealPreference ? (
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ${
+                              att.mealPreference.includes('素')
+                                ? 'bg-emerald-50 text-emerald-800'
+                                : att.mealPreference.includes('不需')
+                                  ? 'bg-slate-100 text-slate-500'
+                                  : 'bg-amber-50 text-amber-800'
+                            }`}
+                          >
+                            {att.mealPreference}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">—</span>
                         )}
                       </td>
                       <td className="px-4 py-3">

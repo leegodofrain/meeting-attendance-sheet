@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   AlertTriangle,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { CloudSyncConfig, MeetingRecord } from '../types/meeting';
 import { buildMeetingShareUrl } from '../utils/cloudSync';
+import { NativeDialog } from './NativeDialog';
 
 interface MeetingQrModalProps {
   open: boolean;
@@ -69,6 +70,7 @@ export function MeetingQrModal({
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [isProjectorMode, setIsProjectorMode] = useState(false);
+  const titleId = useId();
 
   const isLocalhost =
     typeof window !== 'undefined' &&
@@ -80,21 +82,6 @@ export function MeetingQrModal({
     setIsProjectorMode(false);
     setCopied(false);
   }, [open, initialMode]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (isProjectorMode) {
-          setIsProjectorMode(false);
-        } else {
-          onClose();
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [open, isProjectorMode, onClose]);
 
   const shareUrl = useMemo(() => {
     if (!open) return '';
@@ -253,12 +240,13 @@ export function MeetingQrModal({
   // Fullscreen projector layout for conference room screen
   if (isProjectorMode) {
     return (
-      <div
-        className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-white px-6 py-8 text-center"
-        role="dialog"
-        aria-modal="true"
-        aria-label="全螢幕投影簽到 QR Code"
+      <NativeDialog
+        open={open}
+        onClose={() => setIsProjectorMode(false)}
+        fullscreen
+        ariaLabel="全螢幕投影簽到 QR Code"
       >
+        <div className="safe-top safe-bottom flex h-full w-full flex-col items-center justify-between overflow-auto bg-white px-6 py-8 text-center">
         <div className="flex w-full max-w-4xl items-center justify-between">
           <span className="inline-flex items-center gap-2 rounded-full bg-[#1e3a5f]/10 px-3.5 py-1.5 text-xs font-semibold text-[#1e3a5f]">
             {qrMode === 'self_checkin' ? (
@@ -317,22 +305,19 @@ export function MeetingQrModal({
         </div>
 
         <p className="font-mono text-xs text-slate-400">會簽通 · {meeting.id}</p>
-      </div>
+        </div>
+      </NativeDialog>
     );
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 px-4 py-6 backdrop-blur-[2px]"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="meeting-qr-modal-title"
-      onClick={onClose}
+    <NativeDialog
+      open={open}
+      onClose={onClose}
+      ariaLabelledBy={titleId}
+      className="w-full max-w-xl"
     >
-      <div
-        className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="max-h-[90dvh] w-full overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
           <div className="flex items-start gap-3">
@@ -340,9 +325,9 @@ export function MeetingQrModal({
               <QrCode className="h-5 w-5" aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <h2 id="meeting-qr-modal-title" className="text-base font-bold text-slate-900">
+              <h1 id={titleId} className="text-base font-bold text-slate-900">
                 會議簽到 QR Code
-              </h2>
+              </h1>
               <p className="mt-0.5 truncate text-xs text-slate-500">
                 {meeting.info.title || '未命名會議'}
                 {meeting.info.date ? `（${meeting.info.date}）` : ''}
@@ -541,6 +526,6 @@ export function MeetingQrModal({
           )}
         </div>
       </div>
-    </div>
+    </NativeDialog>
   );
 }

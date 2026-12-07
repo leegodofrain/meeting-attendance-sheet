@@ -48,6 +48,93 @@ export class CloudDocExpiredError extends Error {
   }
 }
 
+export class CloudNetworkError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CloudNetworkError';
+  }
+}
+
+export function isRetryableCloudError(err: unknown): boolean {
+  if (err instanceof CloudNetworkError) return true;
+  if (err instanceof TypeError) return true; // Browser fetch network / DNS failure
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  return false;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 15000
+): Promise<Response> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new CloudNetworkError('目前網路已斷線，已暫存於本機等候恢復連線後補傳。');
+  }
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new CloudNetworkError('雲端連線逾時，已暫存於本機等候自動補傳。');
+    }
+    throw new CloudNetworkError('無法連線至雲端，已暫存於本機等候恢復連線後補傳。');
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+const ALLOWED_FLOW_HOST_SUFFIXES = [
+  '.logic.azure.com',
+  '.powerplatform.com',
+  '.flow.microsoft.com',
+];
+
+const CATERING_NOTE_MARKER = '\n---CATERING---\n';
+
+/**
+ * Validates that a Power Automate flow URL uses HTTPS and points to an allowed
+ * Microsoft Power Automate / Azure Logic Apps domain (or matches a build-time default).
+ * Prevents credential exfiltration to arbitrary third-party endpoints.
+ */
+export function validateFlowUrl(rawUrl: string): { ok: true } | { ok: false; reason: string } {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { ok: false, reason: '流程網址不可為空。' };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, reason: '流程網址格式不正確，請提供完整的 https:// 網址。' };
+  }
+  if (parsed.protocol !== 'https:') {
+    return { ok: false, reason: '基於資安考量，流程網址必須使用加密的 https:// 協定。' };
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isOfficialDomain = ALLOWED_FLOW_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
+  const isBuildTimeDefault =
+    (DEFAULT_READ_FLOW_URL !== '' && trimmed === DEFAULT_READ_FLOW_URL) ||
+    (DEFAULT_WRITE_FLOW_URL !== '' && trimmed === DEFAULT_WRITE_FLOW_URL);
+
+  if (!isOfficialDomain && !isBuildTimeDefault) {
+    return {
+      ok: false,
+      reason:
+        '流程網址主機不在允許的 Microsoft Power Automate 網域白名單內（須為 *.logic.azure.com 或 *.powerplatform.com）。',
+    };
+  }
+  return { ok: true };
+}
+
+function assertValidFlowUrl(url: string, label: string): void {
+  const check = validateFlowUrl(url);
+  if (!check.ok) {
+    throw new Error(`${label}驗證失敗：${check.reason}`);
+  }
+}
+
 export function getEffectiveReadUrl(config: CloudSyncConfig): string {
   return config.readUrl.trim() || DEFAULT_READ_FLOW_URL;
 }
@@ -145,13 +232,14 @@ export async function fetchCloudState(config: CloudSyncConfig): Promise<MeetingR
   if (!readUrl) {
     throw new Error('尚未設定「讀取流程網址 (DEFAULT_READ_FLOW_URL / VITE_READ_FLOW_URL)」');
   }
+  assertValidFlowUrl(readUrl, '讀取流程網址');
 
   const passcode = config.passcode.trim();
   if (!passcode) {
     throw new CloudAuthError('請輸入「公司通行碼」以驗證身分。');
   }
 
-  const res = await fetch(readUrl, {
+  const res = await fetchWithTimeout(readUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -161,6 +249,10 @@ export async function fetchCloudState(config: CloudSyncConfig): Promise<MeetingR
 
   if (res.status === 401 || res.status === 403) {
     throw new CloudAuthError('公司通行碼驗證失敗（HTTP 401/403），請確認通行碼是否正確。');
+  }
+
+  if (res.status === 429 || res.status >= 500) {
+    throw new CloudNetworkError(`雲端服務暫時忙碌（HTTP ${res.status}），稍後將自動重試。`);
   }
 
   if (!res.ok) {
@@ -220,8 +312,29 @@ export async function fetchCloudState(config: CloudSyncConfig): Promise<MeetingR
     const status = normalizeStatus(readStr(row, 'CheckStatus', 'status', 'Status'));
     const sig = readStr(row, 'SignatureData', 'signatureDataUrl', 'Signature');
     const checkedInAt = readStr(row, 'CheckedInAt', 'checkedInAt');
-    const statusNote = readStr(row, 'StatusNote', 'statusNote');
+    let statusNote = readStr(row, 'StatusNote', 'statusNote');
     const isWalkInRaw = readStr(row, 'IsWalkIn', 'isWalkIn').toLowerCase();
+
+    let proxyName = readStr(row, 'ProxyName', 'proxyName').trim();
+    let proxyTitle = readStr(row, 'ProxyTitle', 'proxyTitle').trim();
+    let mealPreference = readStr(row, 'MealPreference', 'mealPreference').trim();
+
+    // Zero-schema-change fallback: extract meal tag appended to StatusNote
+    const mealMatch = statusNote.match(/(?:^|｜)餐點：(.+)$/);
+    if (mealMatch) {
+      if (!mealPreference) mealPreference = mealMatch[1].trim();
+      statusNote = statusNote.slice(0, mealMatch.index).trim();
+    }
+
+    // Zero-schema-change fallback: parse proxy info persisted in StatusNote on checked_in rows
+    if (status === 'checked_in' && statusNote.startsWith('代理：')) {
+      const m = statusNote.match(/^代理：(.+?)(?:（(.+)）)?$/);
+      if (m) {
+        if (!proxyName) proxyName = m[1].trim();
+        if (!proxyTitle && m[2]) proxyTitle = m[2].trim();
+      }
+      statusNote = '';
+    }
 
     const attendee: Attendee = {
       id: code,
@@ -235,6 +348,9 @@ export async function fetchCloudState(config: CloudSyncConfig): Promise<MeetingR
       checkedInAt: checkedInAt || undefined,
       signatureDataUrl: sig || undefined,
       isWalkIn: isWalkInRaw === 'true' || isWalkInRaw === '1' || isWalkInRaw === 'yes',
+      proxyName: proxyName || undefined,
+      proxyTitle: proxyTitle || undefined,
+      mealPreference: mealPreference || undefined,
     };
 
     const list = attendeesByMeeting.get(meetingCode) ?? [];
@@ -248,6 +364,16 @@ export async function fetchCloudState(config: CloudSyncConfig): Promise<MeetingR
       readStr(row, 'MeetingCode', 'meetingId', 'MeetingId') ||
       (spItemId !== undefined ? `sp-mtg-${spItemId}` : `mtg-${Math.random().toString(36).slice(2, 8)}`);
 
+    let rawNotes = readStr(row, 'Notes', 'notes');
+    let cateringInfo = readStr(row, 'CateringInfo', 'cateringInfo').trim();
+    const cateringMarkerIdx = rawNotes.indexOf(CATERING_NOTE_MARKER);
+    if (cateringMarkerIdx >= 0) {
+      if (!cateringInfo) {
+        cateringInfo = rawNotes.slice(cateringMarkerIdx + CATERING_NOTE_MARKER.length).trim();
+      }
+      rawNotes = rawNotes.slice(0, cateringMarkerIdx);
+    }
+
     const info: MeetingInfo = {
       title: readStr(row, 'Title', 'title') || '未命名會議',
       date: readStr(row, 'MeetingDate', 'date'),
@@ -255,7 +381,8 @@ export async function fetchCloudState(config: CloudSyncConfig): Promise<MeetingR
       location: readStr(row, 'Location', 'location'),
       host: readStr(row, 'Host', 'host'),
       organizer: readStr(row, 'Organizer', 'organizer'),
-      notes: readStr(row, 'Notes', 'notes'),
+      notes: rawNotes,
+      cateringInfo: cateringInfo || undefined,
     };
 
     const docEnabledRaw = readStr(row, 'DocAccessEnabled', 'docAccessEnabled').toLowerCase();
@@ -299,13 +426,14 @@ async function postWriteAction(config: CloudSyncConfig, payload: Record<string, 
   if (!writeUrl) {
     throw new Error('尚未設定「寫入流程網址 (DEFAULT_WRITE_FLOW_URL / VITE_WRITE_FLOW_URL)」');
   }
+  assertValidFlowUrl(writeUrl, '寫入流程網址');
 
   const passcode = config.passcode.trim();
   if (!passcode) {
     throw new CloudAuthError('尚未輸入「公司通行碼」，無法寫入雲端。');
   }
 
-  const res = await fetch(writeUrl, {
+  const res = await fetchWithTimeout(writeUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -316,6 +444,10 @@ async function postWriteAction(config: CloudSyncConfig, payload: Record<string, 
 
   if (res.status === 401 || res.status === 403) {
     throw new CloudAuthError('寫入驗證失敗：公司通行碼不正確，請重新驗證。');
+  }
+
+  if (res.status === 429 || res.status >= 500) {
+    throw new CloudNetworkError(`雲端寫入服務暫時忙碌（HTTP ${res.status}），已暫存待自動補傳。`);
   }
 
   if (!res.ok) {
@@ -335,6 +467,10 @@ export async function syncUpsertMeeting(
   meeting: MeetingRecord
 ): Promise<number | undefined> {
   const policy = getEffectiveDocAccessPolicy(meeting);
+  const trimmedCatering = meeting.info.cateringInfo?.trim() ?? '';
+  const packedNotes = trimmedCatering
+    ? `${meeting.info.notes}${CATERING_NOTE_MARKER}${trimmedCatering}`
+    : meeting.info.notes;
   const res = await postWriteAction(config, {
     action: 'upsert_meeting',
     spItemId: meeting.spItemId ?? 0,
@@ -346,7 +482,8 @@ export async function syncUpsertMeeting(
       Location: meeting.info.location,
       Host: meeting.info.host,
       Organizer: meeting.info.organizer,
-      Notes: meeting.info.notes,
+      Notes: packedNotes,
+      CateringInfo: trimmedCatering,
       DocAccessEnabled: policy.enabled ? 'true' : 'false',
       DocAccessEnd: policy.accessEnd ?? '',
       DocWatermarkEnabled: policy.watermarkEnabled ? 'true' : 'false',
@@ -370,17 +507,36 @@ export async function syncDeleteMeeting(
 }
 
 function serializeAttendeeForSharePoint(meetingCode: string, attendee: Attendee) {
+  const status = getAttendeeStatus(attendee);
+  const proxyName = status === 'checked_in' ? (attendee.proxyName?.trim() ?? '') : '';
+  const proxyTitle = status === 'checked_in' && proxyName ? (attendee.proxyTitle?.trim() ?? '') : '';
+  const mealPreference = attendee.mealPreference?.trim() ?? '';
+  const baseStatusNote =
+    status === 'checked_in' && proxyName
+      ? proxyTitle
+        ? `代理：${proxyName}（${proxyTitle}）`
+        : `代理：${proxyName}`
+      : (attendee.statusNote ?? '').trim();
+  const fallbackStatusNote = mealPreference
+    ? baseStatusNote
+      ? `${baseStatusNote}｜餐點：${mealPreference}`
+      : `餐點：${mealPreference}`
+    : baseStatusNote;
+
   return {
     AttendeeCode: attendee.id,
     MeetingCode: meetingCode,
     Title: attendee.name,
     Unit: attendee.unit,
     JobTitle: attendee.title ?? '',
-    CheckStatus: getAttendeeStatus(attendee),
-    StatusNote: attendee.statusNote ?? '',
+    CheckStatus: status,
+    StatusNote: fallbackStatusNote,
     CheckedInAt: attendee.checkedInAt ?? '',
     SignatureData: attendee.signatureDataUrl ?? '',
     IsWalkIn: attendee.isWalkIn ? 'true' : 'false',
+    ProxyName: proxyName,
+    ProxyTitle: proxyTitle,
+    MealPreference: mealPreference,
   };
 }
 
@@ -474,24 +630,29 @@ export async function fetchCloudMeetingDocBytes(
   if (!writeUrl) {
     throw new Error('尚未設定流程網址，無法從雲端載入文件');
   }
+  assertValidFlowUrl(writeUrl, '文件讀取流程網址');
 
   const passcode = config.passcode.trim();
   if (!passcode) {
     throw new CloudAuthError('請輸入「公司通行碼」以驗證身分。');
   }
 
-  const res = await fetch(writeUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      passcode,
-      action: 'get_doc',
-      spItemId: doc.spItemId ?? 0,
-      meetingCode,
-      docId: doc.id,
-      fileName: doc.fileName,
-    }),
-  });
+  const res = await fetchWithTimeout(
+    writeUrl,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        passcode,
+        action: 'get_doc',
+        spItemId: doc.spItemId ?? 0,
+        meetingCode,
+        docId: doc.id,
+        fileName: doc.fileName,
+      }),
+    },
+    30000
+  );
 
   if (res.status === 401) {
     throw new CloudAuthError('公司通行碼驗證失敗，請重新驗證。');
@@ -559,21 +720,18 @@ function normalizeBaseUrl(baseUrl?: string): string {
 
 /**
  * Generates a quick-setup URL hash so additional iPads at the check-in desk
- * can auto-fill the company passcode (and optional custom URLs) without manual typing.
+ * can auto-fill the company passcode without manual typing.
+ * Security: Never embeds or accepts endpoint URL overrides via URL hash to prevent credential exfiltration.
  */
 export function buildQuickConnectUrl(config: CloudSyncConfig): string {
   const normalized = normalizeCloudConfigForSave(config);
   const compact: {
     p: string;
     i: number;
-    r?: string;
-    w?: string;
   } = {
     p: normalized.passcode,
     i: normalized.pollIntervalSec,
   };
-  if (normalized.readUrl) compact.r = normalized.readUrl;
-  if (normalized.writeUrl) compact.w = normalized.writeUrl;
 
   const encoded = encodeBase64Url(JSON.stringify(compact));
   return `${normalizeBaseUrl()}#connect=${encoded}`;
@@ -583,19 +741,15 @@ export function parseQuickConnectHash(hash: string): CloudSyncConfig | null {
   if (!hash.startsWith('#connect=')) return null;
   try {
     const parsed = JSON.parse(decodeBase64Url(hash.slice('#connect='.length))) as {
-      r?: string;
-      w?: string;
       p?: string;
       i?: number;
     };
     const passcode = (parsed.p ?? '').trim();
-    const readUrl = (parsed.r ?? '').trim();
-    const writeUrl = (parsed.w ?? '').trim();
-    if (!passcode && !readUrl && !writeUrl) return null;
+    if (!passcode) return null;
     return normalizeCloudConfigForSave({
       enabled: true,
-      readUrl,
-      writeUrl,
+      readUrl: '',
+      writeUrl: '',
       passcode,
       pollIntervalSec: typeof parsed.i === 'number' && parsed.i >= 3 ? parsed.i : 5,
     });
@@ -614,6 +768,7 @@ export interface MeetingShareHashPayload {
  * Generates a per-meeting QR URL for either:
  * - Mobile self-check-in (#checkin=...)
  * - Public tablet kiosk check-in (#kiosk=...)
+ * Security: Never embeds or accepts custom endpoint URLs via URL hash.
  */
 export function buildMeetingShareUrl(
   mode: 'self_checkin' | 'tablet_kiosk',
@@ -627,8 +782,6 @@ export function buildMeetingShareUrl(
     m: string;
     p?: string;
     i?: number;
-    r?: string;
-    w?: string;
   } = {
     m: meetingId,
   };
@@ -639,8 +792,6 @@ export function buildMeetingShareUrl(
   if (mode === 'tablet_kiosk' && normalized.pollIntervalSec >= 3) {
     compact.i = normalized.pollIntervalSec;
   }
-  if (normalized.readUrl) compact.r = normalized.readUrl;
-  if (normalized.writeUrl) compact.w = normalized.writeUrl;
 
   const prefix = mode === 'self_checkin' ? '#checkin=' : '#kiosk=';
   const encoded = encodeBase64Url(JSON.stringify(compact));
@@ -666,31 +817,26 @@ export function parseMeetingShareHash(hash: string): MeetingShareHashPayload | n
       m?: string;
       p?: string;
       i?: number;
-      r?: string;
-      w?: string;
     };
     const meetingId = (parsed.m ?? '').trim();
     if (!meetingId) return null;
 
     const passcode = (parsed.p ?? '').trim();
-    const readUrl = (parsed.r ?? '').trim();
-    const writeUrl = (parsed.w ?? '').trim();
 
-    const cloudConfig =
-      passcode || readUrl || writeUrl
-        ? normalizeCloudConfigForSave({
-            enabled: Boolean(passcode),
-            readUrl,
-            writeUrl,
-            passcode,
-            pollIntervalSec:
-              typeof parsed.i === 'number' && parsed.i >= 3
-                ? parsed.i
-                : mode === 'tablet_kiosk'
-                  ? 5
-                  : 10,
-          })
-        : null;
+    const cloudConfig = passcode
+      ? normalizeCloudConfigForSave({
+          enabled: true,
+          readUrl: '',
+          writeUrl: '',
+          passcode,
+          pollIntervalSec:
+            typeof parsed.i === 'number' && parsed.i >= 3
+              ? parsed.i
+              : mode === 'tablet_kiosk'
+                ? 5
+                : 10,
+        })
+      : null;
 
     return {
       mode,

@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
   Check,
   CheckCircle2,
   Clock,
+  CloudUpload,
   FileText,
   Lock,
   PenLine,
@@ -14,13 +15,17 @@ import {
   Smartphone,
   UserCheck,
   UserPlus,
+  Utensils,
+  WifiOff,
   X,
 } from 'lucide-react';
 import {
   getAttendeeStatus,
   type Attendee,
+  type CheckInSyncResult,
   type MeetingDocument,
   type MeetingRecord,
+  type ProxyCheckInInfo,
 } from '../types/meeting';
 import {
   evaluateDocAccessStatus,
@@ -29,7 +34,10 @@ import {
 } from '../utils/docStorage';
 import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
 import { ConfirmDialog } from './ConfirmDialog';
-import { SecurePdfViewer } from './SecurePdfViewer';
+
+const SecurePdfViewer = lazy(() =>
+  import('./SecurePdfViewer').then((m) => ({ default: m.SecurePdfViewer }))
+);
 
 const SELF_IDENTITY_KEY = 'huiqiantong_self_identity_v1';
 
@@ -71,15 +79,22 @@ interface SelfCheckInViewProps {
   meeting: MeetingRecord | null;
   targetMeetingId: string;
   cloudEnabled: boolean;
+  isOnline: boolean;
+  pendingSyncCount: number;
+  isFlushingQueue: boolean;
   isSyncing: boolean;
   isInitialLoading: boolean;
   lastSyncedAt: string | null;
-  onCompleteCheckIn: (attendeeId: string, signatureDataUrl: string) => Promise<boolean>;
+  onCompleteCheckIn: (
+    attendeeId: string,
+    signatureDataUrl: string,
+    proxy?: ProxyCheckInInfo
+  ) => Promise<CheckInSyncResult>;
   onAddWalkIn: (name: string, unit: string, title?: string) => string;
   onLoadDocumentBytes: (doc: MeetingDocument) => Promise<ArrayBuffer>;
   onManualSync: () => void;
+  onFlushOfflineQueue: () => void;
   onOpenPasscodeModal: () => void;
-  onExitToAdmin: () => void;
 }
 
 type SelfFilter = 'all' | 'pending' | 'checked_in';
@@ -89,14 +104,21 @@ interface CheckInReceipt {
   name: string;
   unit: string;
   title?: string;
+  proxyName?: string;
+  proxyTitle?: string;
+  mealPreference?: string;
   checkedInAt: string;
   signatureDataUrl: string;
+  queuedOffline?: boolean;
 }
 
 export function SelfCheckInView({
   meeting,
   targetMeetingId,
   cloudEnabled,
+  isOnline,
+  pendingSyncCount,
+  isFlushingQueue,
   isSyncing,
   isInitialLoading,
   lastSyncedAt,
@@ -104,8 +126,8 @@ export function SelfCheckInView({
   onAddWalkIn,
   onLoadDocumentBytes,
   onManualSync,
+  onFlushOfflineQueue,
   onOpenPasscodeModal,
-  onExitToAdmin,
 }: SelfCheckInViewProps) {
   const [mobileTab, setMobileTab] = useState<MobileSectionTab>('checkin');
   const [searchQuery, setSearchQuery] = useState('');
@@ -116,6 +138,11 @@ export function SelfCheckInView({
   const [hasInk, setHasInk] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [receipt, setReceipt] = useState<CheckInReceipt | null>(null);
+
+  // Proxy check-in state
+  const [isProxyMode, setIsProxyMode] = useState(false);
+  const [proxyName, setProxyName] = useState('');
+  const [proxyTitle, setProxyTitle] = useState('');
 
   // Meeting documents & verified reader state
   const [verifiedReader, setVerifiedReader] = useState<VerifiedReader | null>(() =>
@@ -185,8 +212,11 @@ export function SelfCheckInView({
   useEffect(() => {
     setIsReSigning(false);
     setHasInk(false);
+    setIsProxyMode(Boolean(selectedAttendee?.proxyName));
+    setProxyName(selectedAttendee?.proxyName ?? '');
+    setProxyTitle(selectedAttendee?.proxyTitle ?? '');
     signaturePadRef.current?.clear();
-  }, [selectedId]);
+  }, [selectedId, selectedAttendee?.proxyName, selectedAttendee?.proxyTitle]);
 
   const counts = useMemo(() => {
     let pending = 0;
@@ -222,13 +252,21 @@ export function SelfCheckInView({
 
   const handleSubmitSignature = async () => {
     if (!selectedAttendee || isSubmitting) return;
+    if (isProxyMode && !proxyName.trim()) return;
     const dataUrl = signaturePadRef.current?.exportPngDataUrl();
     if (!dataUrl) return;
 
+    const proxy: ProxyCheckInInfo | undefined = isProxyMode
+      ? {
+          proxyName: proxyName.trim(),
+          proxyTitle: proxyTitle.trim() || undefined,
+        }
+      : undefined;
+
     setIsSubmitting(true);
     try {
-      const ok = await onCompleteCheckIn(selectedAttendee.id, dataUrl);
-      if (ok) {
+      const result = await onCompleteCheckIn(selectedAttendee.id, dataUrl, proxy);
+      if (result === 'synced' || result === 'queued') {
         const now = new Date();
         const checkedInAt = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
           now.getDate()
@@ -236,10 +274,13 @@ export function SelfCheckInView({
           now.getMinutes()
         ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
 
+        const readerDisplayName = proxy
+          ? `${proxy.proxyName}（代 ${selectedAttendee.name}）`
+          : selectedAttendee.name;
         const reader: VerifiedReader = {
           meetingId: meeting?.id ?? targetMeetingId,
           attendeeId: selectedAttendee.id,
-          name: selectedAttendee.name,
+          name: readerDisplayName,
           unit: selectedAttendee.unit,
         };
         saveVerifiedReader(reader);
@@ -249,8 +290,12 @@ export function SelfCheckInView({
           name: selectedAttendee.name,
           unit: selectedAttendee.unit,
           title: selectedAttendee.title,
+          proxyName: proxy?.proxyName,
+          proxyTitle: proxy?.proxyTitle,
+          mealPreference: selectedAttendee.mealPreference,
           checkedInAt,
           signatureDataUrl: dataUrl,
+          queuedOffline: result === 'queued',
         });
         setSelectedId(null);
         setIsReSigning(false);
@@ -283,7 +328,7 @@ export function SelfCheckInView({
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
       {/* Compact Mobile Self-Check-In Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
+      <header className="safe-top sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
         <div className="mx-auto flex max-w-lg items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-2">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#1e3a5f] text-white">
@@ -291,17 +336,33 @@ export function SelfCheckInView({
             </span>
             <div>
               <p className="text-sm font-bold leading-tight text-slate-900">會簽通 · 手機自助簽到</p>
-              <p className="text-[11px] text-slate-500">
-                {cloudEnabled
-                  ? lastSyncedAt
-                    ? `雲端已同步 · ${lastSyncedAt}`
-                    : '雲端同步已連線'
-                  : '尚未連線雲端'}
+              <p className={`text-[11px] ${!isOnline ? 'font-semibold text-amber-700' : 'text-slate-500'}`}>
+                {!isOnline
+                  ? '目前離線 · 簽名自動暫存本機'
+                  : cloudEnabled
+                    ? lastSyncedAt
+                      ? `雲端已同步 · ${lastSyncedAt}`
+                      : '雲端同步已連線'
+                    : '尚未連線雲端'}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5">
+            {cloudEnabled && pendingSyncCount > 0 && (
+              <button
+                type="button"
+                onClick={onFlushOfflineQueue}
+                disabled={isFlushingQueue || !isOnline}
+                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-70 tabular-nums"
+              >
+                <CloudUpload
+                  className={`h-3.5 w-3.5 ${isFlushingQueue ? 'animate-pulse' : ''}`}
+                  aria-hidden="true"
+                />
+                {isFlushingQueue ? '補傳中…' : `待補傳 ${pendingSyncCount}`}
+              </button>
+            )}
             {cloudEnabled ? (
               <button
                 type="button"
@@ -406,13 +467,6 @@ export function SelfCheckInView({
                   輸入公司通行碼載入
                 </button>
               )}
-              <button
-                type="button"
-                onClick={onExitToAdmin}
-                className="min-h-[42px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50"
-              >
-                返回主系統
-              </button>
             </div>
           </div>
         ) : mobileTab === 'docs' ? (
@@ -623,12 +677,29 @@ export function SelfCheckInView({
             <p className="mt-1 text-sm text-slate-600">
               感謝您出席「{meeting.info.title || '本場會議'}」
             </p>
+            {receipt.queuedOffline && (
+              <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-left text-xs text-amber-900">
+                <WifiOff className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                <span>
+                  目前網路暫時中斷，您的簽名已安全暫存於本機，恢復連線後將自動補傳至雲端。
+                </span>
+              </div>
+            )}
 
             <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-left text-xs">
               <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2.5">
                 <span className="text-slate-500">報到人員</span>
                 <span className="text-sm font-bold text-slate-900">{receipt.name}</span>
               </div>
+              {receipt.proxyName && (
+                <div className="mt-2.5 flex items-center justify-between gap-2">
+                  <span className="text-slate-500">代理出席</span>
+                  <span className="font-semibold text-indigo-700">
+                    {receipt.proxyName}
+                    {receipt.proxyTitle ? `（${receipt.proxyTitle}）` : ''}
+                  </span>
+                </div>
+              )}
               <div className="mt-2.5 flex items-center justify-between gap-2">
                 <span className="text-slate-500">所屬單位</span>
                 <span className="font-medium text-slate-800">
@@ -641,6 +712,35 @@ export function SelfCheckInView({
                 <span className="font-mono text-slate-700 tabular-nums">{receipt.checkedInAt}</span>
               </div>
             </div>
+
+            {(receipt.mealPreference || meeting.info.cateringInfo?.trim()) && (
+              <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-left">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                    <Utensils className="h-4 w-4 text-amber-700" aria-hidden="true" />
+                    餐飲領取資訊
+                  </span>
+                  {receipt.mealPreference && (
+                    <span
+                      className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                        receipt.mealPreference.includes('素')
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : receipt.mealPreference.includes('不需')
+                            ? 'bg-slate-200 text-slate-700'
+                            : 'bg-amber-200/80 text-amber-950'
+                      }`}
+                    >
+                      個人餐點：{receipt.mealPreference}
+                    </span>
+                  )}
+                </div>
+                {meeting.info.cateringInfo?.trim() && (
+                  <p className="mt-2 text-xs leading-relaxed text-amber-950/90">
+                    {meeting.info.cateringInfo.trim()}
+                  </p>
+                )}
+              </div>
+            )}
 
             <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
               <p className="mb-2 text-left text-[11px] font-medium text-slate-400">已送出之手寫簽名</p>
@@ -721,6 +821,12 @@ export function SelfCheckInView({
                 <div className="mt-5 space-y-4">
                   <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 text-center">
                     <p className="text-sm font-semibold text-emerald-800">您已完成此場會議簽到</p>
+                    {selectedAttendee.proxyName && (
+                      <p className="mt-1 text-xs font-semibold text-indigo-700">
+                        代理出席：{selectedAttendee.proxyName}
+                        {selectedAttendee.proxyTitle ? `（${selectedAttendee.proxyTitle}）` : ''}
+                      </p>
+                    )}
                     {selectedAttendee.checkedInAt && (
                       <p className="mt-1 font-mono text-xs text-emerald-700 tabular-nums">
                         報到時間：{selectedAttendee.checkedInAt}
@@ -735,6 +841,35 @@ export function SelfCheckInView({
                         alt={`${selectedAttendee.name} 手寫簽名`}
                         className="max-h-full max-w-full object-contain"
                       />
+                    </div>
+                  )}
+
+                  {(selectedAttendee.mealPreference || meeting.info.cateringInfo?.trim()) && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-left">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                          <Utensils className="h-4 w-4 text-amber-700" aria-hidden="true" />
+                          餐飲領取資訊
+                        </span>
+                        {selectedAttendee.mealPreference && (
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                              selectedAttendee.mealPreference.includes('素')
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : selectedAttendee.mealPreference.includes('不需')
+                                  ? 'bg-slate-200 text-slate-700'
+                                  : 'bg-amber-200/80 text-amber-950'
+                            }`}
+                          >
+                            個人餐點：{selectedAttendee.mealPreference}
+                          </span>
+                        )}
+                      </div>
+                      {meeting.info.cateringInfo?.trim() && (
+                        <p className="mt-2 text-xs leading-relaxed text-amber-950/90">
+                          {meeting.info.cateringInfo.trim()}
+                        </p>
+                      )}
                     </div>
                   )}
 
@@ -757,9 +892,42 @@ export function SelfCheckInView({
                   </div>
                 </div>
               ) : (
-                <div className="mt-5 space-y-5">
+                <div className="mt-5 space-y-4">
+                  {/* Mobile Proxy Attendance Switch */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                    <label className="flex cursor-pointer items-center gap-2.5 text-xs font-semibold text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={isProxyMode}
+                        onChange={(e) => setIsProxyMode(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-[#1e3a5f] focus:ring-[#1e3a5f]"
+                      />
+                      我是代理出席（代 {selectedAttendee.name} 簽到）
+                    </label>
+                    {isProxyMode && (
+                      <div className="mt-2.5 space-y-2">
+                        <input
+                          type="text"
+                          value={proxyName}
+                          onChange={(e) => setProxyName(e.target.value)}
+                          placeholder="請輸入您的姓名（代理人）*"
+                          className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
+                        />
+                        <input
+                          type="text"
+                          value={proxyTitle}
+                          onChange={(e) => setProxyTitle(e.target.value)}
+                          placeholder="代理人職稱／部門（選填）"
+                          className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
+                        />
+                      </div>
+                    )}
+                  </div>
+
                   <p className="text-xs text-slate-500">
-                    請確認上方為您本人姓名，並於下方手寫框內簽名完成報到：
+                    {isProxyMode
+                      ? '請於下方手寫框內簽署您的姓名（代理人）以完成代理報到：'
+                      : '請確認上方為您本人姓名，並於下方手寫框內簽名完成報到：'}
                   </p>
 
                   <SignaturePad
@@ -772,7 +940,7 @@ export function SelfCheckInView({
                     <button
                       type="button"
                       onClick={() => void handleSubmitSignature()}
-                      disabled={!hasInk || isSubmitting}
+                      disabled={!hasInk || isSubmitting || (isProxyMode && !proxyName.trim())}
                       className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1e3a5f] px-5 py-3 text-base font-semibold text-white transition-colors hover:bg-[#152a46] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
                     >
                       {isSubmitting ? (
@@ -784,7 +952,9 @@ export function SelfCheckInView({
                         ? '儲存簽名中…'
                         : isReSigning
                           ? '確認儲存新簽名'
-                          : '確認送出簽名報到'}
+                          : isProxyMode
+                            ? '確認送出代理簽到'
+                            : '確認送出簽名報到'}
                     </button>
 
                     {isReSigning && (
@@ -968,6 +1138,9 @@ export function SelfCheckInView({
                           <p className="mt-0.5 truncate text-xs text-slate-500">
                             {person.unit}
                             {person.isWalkIn ? ' · 現場補登' : ''}
+                            {st === 'checked_in' && person.proxyName
+                              ? ` · 代理：${person.proxyName}`
+                              : ''}
                           </p>
                         </div>
 
@@ -1020,20 +1193,24 @@ export function SelfCheckInView({
         }}
       />
 
-      <SecurePdfViewer
-        open={Boolean(activeDoc)}
-        doc={activeDoc}
-        loadBytes={onLoadDocumentBytes}
-        watermarkText={
-          docPolicy?.watermarkEnabled && activeVerifiedReader
-            ? `僅供會議線上閱讀 · ${activeVerifiedReader.name}（${activeVerifiedReader.unit}）· ${meeting?.info.date || ''}`
-            : null
-        }
-        accessAllowed={Boolean(docAccessEval?.allowed)}
-        expiresAtMs={docAccessEval?.expiresAtMs ?? null}
-        expiresAtLabel={docAccessEval?.expiresAtLabel ?? null}
-        onClose={() => setActiveDoc(null)}
-      />
+      {activeDoc && (
+        <Suspense fallback={null}>
+          <SecurePdfViewer
+            open={Boolean(activeDoc)}
+            doc={activeDoc}
+            loadBytes={onLoadDocumentBytes}
+            watermarkText={
+              docPolicy?.watermarkEnabled && activeVerifiedReader
+                ? `僅供會議線上閱讀 · ${activeVerifiedReader.name}（${activeVerifiedReader.unit}）· ${meeting?.info.date || ''}`
+                : null
+            }
+            accessAllowed={Boolean(docAccessEval?.allowed)}
+            expiresAtMs={docAccessEval?.expiresAtMs ?? null}
+            expiresAtLabel={docAccessEval?.expiresAtLabel ?? null}
+            onClose={() => setActiveDoc(null)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

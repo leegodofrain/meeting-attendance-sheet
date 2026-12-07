@@ -1,7 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
+  CloudUpload,
+  Eye,
+  EyeOff,
+  Lock,
   LogOut,
   PenLine,
   QrCode,
@@ -9,30 +14,43 @@ import {
   Search,
   Tablet,
   UserPlus,
+  WifiOff,
   X,
 } from 'lucide-react';
 import {
   getAttendeeStatus,
   type AttendanceStats,
   type Attendee,
+  type CheckInSyncResult,
   type MeetingRecord,
+  type ProxyCheckInInfo,
 } from '../types/meeting';
 import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
 import { ConfirmDialog } from './ConfirmDialog';
+import { NativeDialog } from './NativeDialog';
 
 interface TabletKioskViewProps {
   meeting: MeetingRecord | null;
   targetMeetingId: string;
   stats: AttendanceStats;
   cloudEnabled: boolean;
+  isOnline: boolean;
+  pendingSyncCount: number;
+  isFlushingQueue: boolean;
   isSyncing: boolean;
   isInitialLoading: boolean;
   lastSyncedAt: string | null;
-  onCompleteCheckIn: (attendeeId: string, signatureDataUrl: string) => Promise<boolean>;
+  onCompleteCheckIn: (
+    attendeeId: string,
+    signatureDataUrl: string,
+    proxy?: ProxyCheckInInfo
+  ) => Promise<CheckInSyncResult>;
   onAddWalkIn: (name: string, unit: string, title?: string) => string;
   onManualSync: () => void;
+  onFlushOfflineQueue: () => void;
   onOpenQrModal: () => void;
   onOpenPasscodeModal: () => void;
+  exitPasscode?: string;
   onExitKiosk: () => void;
 }
 
@@ -43,14 +61,19 @@ export function TabletKioskView({
   targetMeetingId,
   stats,
   cloudEnabled,
+  isOnline,
+  pendingSyncCount,
+  isFlushingQueue,
   isSyncing,
   isInitialLoading,
   lastSyncedAt,
   onCompleteCheckIn,
   onAddWalkIn,
   onManualSync,
+  onFlushOfflineQueue,
   onOpenQrModal,
   onOpenPasscodeModal,
+  exitPasscode,
   onExitKiosk,
 }: TabletKioskViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -59,9 +82,46 @@ export function TabletKioskView({
   const [isReSigning, setIsReSigning] = useState(false);
   const [confirmReSign, setConfirmReSign] = useState(false);
   const [confirmExit, setConfirmExit] = useState(false);
+  const [exitInput, setExitInput] = useState('');
+  const [showExitPasscode, setShowExitPasscode] = useState(false);
+  const [exitError, setExitError] = useState<string | null>(null);
   const [hasInk, setHasInk] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [justSignedName, setJustSignedName] = useState<string | null>(null);
+  const [justSignedOffline, setJustSignedOffline] = useState(false);
+  const exitTitleId = useId();
+  const exitDescId = useId();
+
+  const requiresExitPasscode = Boolean(exitPasscode?.trim());
+
+  const openExitModal = () => {
+    setExitInput('');
+    setExitError(null);
+    setShowExitPasscode(false);
+    setConfirmExit(true);
+  };
+
+  const handleVerifyExit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!requiresExitPasscode) {
+      setConfirmExit(false);
+      onExitKiosk();
+      return;
+    }
+    if (exitInput.trim() !== exitPasscode?.trim()) {
+      setExitError('公司通行碼不正確，無法退出公用平板模式。');
+      return;
+    }
+    setConfirmExit(false);
+    setExitInput('');
+    setExitError(null);
+    onExitKiosk();
+  };
+
+  // Proxy check-in state
+  const [isProxyMode, setIsProxyMode] = useState(false);
+  const [proxyName, setProxyName] = useState('');
+  const [proxyTitle, setProxyTitle] = useState('');
 
   // Walk-in registration drawer
   const [showWalkIn, setShowWalkIn] = useState(false);
@@ -83,8 +143,11 @@ export function TabletKioskView({
   useEffect(() => {
     setIsReSigning(false);
     setHasInk(false);
+    setIsProxyMode(Boolean(selectedAttendee?.proxyName));
+    setProxyName(selectedAttendee?.proxyName ?? '');
+    setProxyTitle(selectedAttendee?.proxyTitle ?? '');
     signaturePadRef.current?.clear();
-  }, [selectedId]);
+  }, [selectedId, selectedAttendee?.proxyName, selectedAttendee?.proxyTitle]);
 
   // Clear "just signed" celebration banner automatically after 3 seconds
   useEffect(() => {
@@ -134,15 +197,26 @@ export function TabletKioskView({
 
   const handleSubmitSignature = async () => {
     if (!selectedAttendee || isSubmitting) return;
+    if (isProxyMode && !proxyName.trim()) return;
     const dataUrl = signaturePadRef.current?.exportPngDataUrl();
     if (!dataUrl) return;
 
-    const attendeeName = selectedAttendee.name;
+    const proxy: ProxyCheckInInfo | undefined = isProxyMode
+      ? {
+          proxyName: proxyName.trim(),
+          proxyTitle: proxyTitle.trim() || undefined,
+        }
+      : undefined;
+
+    const displayName = proxy
+      ? `${proxy.proxyName}（代 ${selectedAttendee.name}）`
+      : selectedAttendee.name;
     setIsSubmitting(true);
     try {
-      const ok = await onCompleteCheckIn(selectedAttendee.id, dataUrl);
-      if (ok) {
-        setJustSignedName(attendeeName);
+      const result = await onCompleteCheckIn(selectedAttendee.id, dataUrl, proxy);
+      if (result === 'synced' || result === 'queued') {
+        setJustSignedName(displayName);
+        setJustSignedOffline(result === 'queued');
         setSelectedId(null);
         setIsReSigning(false);
         setHasInk(false);
@@ -176,7 +250,7 @@ export function TabletKioskView({
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
       {/* Dedicated Public Tablet Kiosk Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
+      <header className="safe-top sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
         <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#1e3a5f] text-white">
@@ -187,6 +261,15 @@ export function TabletKioskView({
                 <span className="rounded-md bg-[#1e3a5f]/10 px-2 py-0.5 text-[11px] font-semibold text-[#1e3a5f]">
                   公用平板簽到模式
                 </span>
+                {!isOnline && (
+                  <span
+                    role="status"
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                  >
+                    <WifiOff className="h-3 w-3" aria-hidden="true" />
+                    目前離線 · 自動暫存
+                  </span>
+                )}
                 {meeting && (
                   <span className="font-mono text-xs font-medium text-emerald-700 tabular-nums">
                     已報到 {stats.attended} / {stats.expected} 人
@@ -209,6 +292,24 @@ export function TabletKioskView({
               >
                 <QrCode className="h-4 w-4" aria-hidden="true" />
                 手機掃碼 QR Code
+              </button>
+            )}
+
+            {cloudEnabled && pendingSyncCount > 0 && (
+              <button
+                type="button"
+                onClick={onFlushOfflineQueue}
+                disabled={isFlushingQueue || !isOnline}
+                title={isOnline ? '點擊立即補傳離線暫存紀錄' : '目前離線，恢復連線後將自動補傳'}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 disabled:opacity-70 whitespace-nowrap tabular-nums"
+              >
+                <CloudUpload
+                  className={`h-3.5 w-3.5 ${isFlushingQueue ? 'animate-pulse' : ''}`}
+                  aria-hidden="true"
+                />
+                {isFlushingQueue
+                  ? `補傳中（剩 ${pendingSyncCount} 筆）…`
+                  : `待補傳 ${pendingSyncCount} 筆`}
               </button>
             )}
 
@@ -237,7 +338,7 @@ export function TabletKioskView({
 
             <button
               type="button"
-              onClick={() => setConfirmExit(true)}
+              onClick={openExitModal}
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800 whitespace-nowrap"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
@@ -272,7 +373,7 @@ export function TabletKioskView({
               )}
               <button
                 type="button"
-                onClick={onExitKiosk}
+                onClick={openExitModal}
                 className="min-h-[42px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
               >
                 返回管理模式
@@ -440,6 +541,9 @@ export function TabletKioskView({
                           <p className="mt-0.5 truncate text-xs text-slate-500">
                             {person.unit}
                             {person.isWalkIn ? ' · 現場補登' : ''}
+                            {st === 'checked_in' && person.proxyName
+                              ? ` · 代理：${person.proxyName}`
+                              : ''}
                           </p>
                         </div>
 
@@ -490,6 +594,12 @@ export function TabletKioskView({
                       <h2 className="mt-4 text-2xl font-bold text-slate-900">
                         {justSignedName} 已完成簽到！
                       </h2>
+                      {justSignedOffline && (
+                        <p className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-medium text-amber-800">
+                          <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
+                          已安全暫存於本機，恢復連線後將自動補傳至雲端
+                        </p>
+                      )}
                       <p className="mt-2 text-sm text-slate-500">
                         感謝您的出席，請下一位與會人員從左側點選姓名進行簽名。
                       </p>
@@ -538,8 +648,16 @@ export function TabletKioskView({
                   {selectedStatus === 'checked_in' && !isReSigning ? (
                     <div className="flex flex-1 flex-col justify-between gap-6">
                       <div className="space-y-3">
-                        <div className="flex items-center justify-between text-xs text-slate-500">
-                          <span className="font-semibold text-emerald-700">✓ 此位貴賓已完成報到</span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-emerald-700">✓ 此位貴賓已完成報到</span>
+                            {selectedAttendee.proxyName && (
+                              <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700">
+                                代理出席：{selectedAttendee.proxyName}
+                                {selectedAttendee.proxyTitle ? `（${selectedAttendee.proxyTitle}）` : ''}
+                              </span>
+                            )}
+                          </div>
                           <span className="font-mono tabular-nums">
                             {selectedAttendee.checkedInAt}
                           </span>
@@ -577,7 +695,37 @@ export function TabletKioskView({
                       </div>
                     </div>
                   ) : (
-                    <div className="flex flex-1 flex-col justify-between gap-6">
+                    <div className="flex flex-1 flex-col justify-between gap-5">
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                        <label className="flex cursor-pointer items-center gap-2.5 text-xs font-semibold text-slate-800">
+                          <input
+                            type="checkbox"
+                            checked={isProxyMode}
+                            onChange={(e) => setIsProxyMode(e.target.checked)}
+                            className="h-4 w-4 rounded border-slate-300 text-[#1e3a5f] focus:ring-[#1e3a5f]"
+                          />
+                          由他人代理出席（代 {selectedAttendee.name} 簽到）
+                        </label>
+                        {isProxyMode && (
+                          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                            <input
+                              type="text"
+                              value={proxyName}
+                              onChange={(e) => setProxyName(e.target.value)}
+                              placeholder="代理人姓名 *"
+                              className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
+                            />
+                            <input
+                              type="text"
+                              value={proxyTitle}
+                              onChange={(e) => setProxyTitle(e.target.value)}
+                              placeholder="代理人職稱／部門（選填）"
+                              className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
+                            />
+                          </div>
+                        )}
+                      </div>
+
                       <SignaturePad
                         ref={signaturePadRef}
                         onStrokeChange={setHasInk}
@@ -601,7 +749,7 @@ export function TabletKioskView({
                         <button
                           type="button"
                           onClick={() => void handleSubmitSignature()}
-                          disabled={!hasInk || isSubmitting}
+                          disabled={!hasInk || isSubmitting || (isProxyMode && !proxyName.trim())}
                           className="inline-flex min-h-[50px] min-w-[200px] items-center justify-center gap-2 rounded-xl bg-[#1e3a5f] px-7 py-3 text-base font-semibold text-white transition-colors hover:bg-[#152a46] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
                         >
                           {isSubmitting ? (
@@ -613,7 +761,9 @@ export function TabletKioskView({
                             ? '儲存簽名中…'
                             : isReSigning
                               ? '儲存新簽名'
-                              : '確認完成簽到'}
+                              : isProxyMode
+                                ? '確認完成代理簽到'
+                                : '確認完成簽到'}
                         </button>
                       </div>
                     </div>
@@ -641,17 +791,110 @@ export function TabletKioskView({
         }}
       />
 
-      <ConfirmDialog
-        open={confirmExit}
-        title="退出公用平板簽到模式？"
-        description="將返回完整管理介面（包含會議切換、名單設定與報表匯出功能）。"
-        confirmLabel="退出並返回管理介面"
-        onCancel={() => setConfirmExit(false)}
-        onConfirm={() => {
-          setConfirmExit(false);
-          onExitKiosk();
-        }}
-      />
+      {requiresExitPasscode ? (
+        <NativeDialog
+          open={confirmExit}
+          onClose={() => setConfirmExit(false)}
+          ariaLabelledBy={exitTitleId}
+          ariaDescribedBy={exitDescId}
+          className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
+        >
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#1e3a5f]/10 text-[#1e3a5f]">
+              <Lock className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 id={exitTitleId} className="text-base font-bold text-slate-900">
+                輸入公司通行碼以退出公用模式
+              </h2>
+              <p id={exitDescId} className="mt-1 text-xs leading-relaxed text-slate-600">
+                為保護其他場次會議名單與管理設定，請由工作人員輸入公司通行碼方可返回完整管理介面。
+              </p>
+            </div>
+          </div>
+
+          {pendingSyncCount > 0 && (
+            <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+              <span>
+                目前尚有 {pendingSyncCount} 筆離線簽到紀錄等待補傳。退出後紀錄仍保留於本機佇列，但建議恢復連線並完成補傳後再關閉瀏覽器。
+              </span>
+            </div>
+          )}
+
+          <form onSubmit={handleVerifyExit} className="mt-4 space-y-3">
+            <div>
+              <label htmlFor="kiosk-exit-passcode" className="block text-xs font-medium text-slate-700">
+                公司通行碼
+              </label>
+              <div className="relative mt-1.5">
+                <input
+                  id="kiosk-exit-passcode"
+                  type={showExitPasscode ? 'text' : 'password'}
+                  value={exitInput}
+                  onChange={(e) => {
+                    setExitInput(e.target.value);
+                    if (exitError) setExitError(null);
+                  }}
+                  placeholder="請輸入公司通行碼"
+                  autoFocus
+                  className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-white py-2 pr-10 pl-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowExitPasscode((v) => !v)}
+                  aria-label={showExitPasscode ? '隱藏通行碼' : '顯示通行碼'}
+                  className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-slate-600"
+                >
+                  {showExitPasscode ? (
+                    <EyeOff className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+              {exitError && (
+                <p role="alert" className="mt-1.5 text-xs font-medium text-red-600">
+                  {exitError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmExit(false)}
+                className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                disabled={!exitInput.trim()}
+                className="min-h-[40px] rounded-lg bg-[#1e3a5f] px-4 py-2 text-xs font-semibold text-white hover:bg-[#152a46] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
+              >
+                驗證並返回管理介面
+              </button>
+            </div>
+          </form>
+        </NativeDialog>
+      ) : (
+        <ConfirmDialog
+          open={confirmExit}
+          title="退出公用平板簽到模式？"
+          description={
+            pendingSyncCount > 0
+              ? `目前尚有 ${pendingSyncCount} 筆離線簽到紀錄等待補傳。退出後紀錄仍會保留於本機佇列，但建議恢復連線並完成補傳後再關閉瀏覽器。`
+              : '將返回完整管理介面（包含會議切換、名單設定與報表匯出功能）。'
+          }
+          confirmLabel="退出並返回管理介面"
+          onCancel={() => setConfirmExit(false)}
+          onConfirm={() => {
+            setConfirmExit(false);
+            onExitKiosk();
+          }}
+        />
+      )}
     </div>
   );
 }

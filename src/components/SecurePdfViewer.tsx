@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
@@ -13,6 +13,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { MeetingDocument } from '../types/meeting';
+import { NativeDialog } from './NativeDialog';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -100,6 +101,7 @@ export function SecurePdfViewer({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const loadingTaskRef = useRef<pdfjsLib.PDFDocumentLoadingTask | null>(null);
   const renderTaskRef = useRef<pdfjsLib.RenderTask | null>(null);
+  const titleId = useId();
 
   const wipeCanvasAndDoc = useCallback(() => {
     if (renderTaskRef.current) {
@@ -136,14 +138,10 @@ export function SecurePdfViewer({
     return () => ro.disconnect();
   }, [open]);
 
-  // Block Save / Print / Copy keyboard shortcuts while viewer is open
+  // Block Save / Print / Copy keyboard shortcuts while viewer is open (Esc is handled natively by <dialog>)
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-        return;
-      }
       if ((e.ctrlKey || e.metaKey) && ['s', 'p', 'c'].includes(e.key.toLowerCase())) {
         e.preventDefault();
         e.stopPropagation();
@@ -157,7 +155,7 @@ export function SecurePdfViewer({
     };
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [open, onClose, totalPages]);
+  }, [open, totalPages]);
 
   // Real-time expiration & revocation watcher
   useEffect(() => {
@@ -305,36 +303,40 @@ export function SecurePdfViewer({
   if (!open || !doc) return null;
 
   return (
-    <div
-      className="no-print secure-doc-surface fixed inset-0 z-50 flex flex-col bg-slate-900 text-white"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`線上閱讀：${doc.title}`}
+    <NativeDialog
+      open={open}
+      onClose={onClose}
+      fullscreen
+      ariaLabelledBy={titleId}
+      className="no-print secure-doc-surface"
       onContextMenu={(e) => e.preventDefault()}
       onDragStart={(e) => e.preventDefault()}
     >
-      {/* Top Bar */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-700/80 bg-slate-950 px-4 py-3">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
-              <Lock className="h-3 w-3" aria-hidden="true" />
-              僅供線上閱讀 · 禁止下載列印
-            </span>
-            {!bypassExpiry && expiresAtLabel && (
-              <span className="inline-flex items-center gap-1 text-[11px] text-slate-400 tabular-nums">
-                <Clock className="h-3 w-3" aria-hidden="true" />
-                開放至 {expiresAtLabel}
+      <div className="flex h-full w-full flex-col bg-slate-900 text-white">
+        {/* Top Bar */}
+        <header className="safe-top flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-700/80 bg-slate-950 px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
+                <Lock className="h-3 w-3" aria-hidden="true" />
+                僅供線上閱讀 · 禁止下載列印
               </span>
-            )}
-            {bypassExpiry && (
-              <span className="rounded-full bg-blue-500/20 px-2.5 py-0.5 text-[11px] font-medium text-blue-200">
-                承辦人預覽模式
-              </span>
-            )}
+              {!bypassExpiry && expiresAtLabel && (
+                <span className="inline-flex items-center gap-1 text-[11px] text-slate-400 tabular-nums">
+                  <Clock className="h-3 w-3" aria-hidden="true" />
+                  開放至 {expiresAtLabel}
+                </span>
+              )}
+              {bypassExpiry && (
+                <span className="rounded-full bg-blue-500/20 px-2.5 py-0.5 text-[11px] font-medium text-blue-200">
+                  承辦人預覽模式
+                </span>
+              )}
+            </div>
+            <h1 id={titleId} className="mt-1 truncate text-sm font-bold text-white sm:text-base">
+              {doc.title}
+            </h1>
           </div>
-          <h2 className="mt-1 truncate text-sm font-bold text-white sm:text-base">{doc.title}</h2>
-        </div>
 
         <button
           type="button"
@@ -406,7 +408,7 @@ export function SecurePdfViewer({
 
       {/* Bottom Reading Controls */}
       {!isRevoked && !errorMessage && totalPages > 0 && (
-        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-700/80 bg-slate-950 px-4 py-3">
+        <footer className="safe-bottom flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-700/80 bg-slate-950 px-4 py-3">
           {/* Page Controls */}
           <div className="flex items-center gap-2">
             <button
@@ -464,6 +466,7 @@ export function SecurePdfViewer({
           </div>
         </footer>
       )}
-    </div>
+      </div>
+    </NativeDialog>
   );
 }

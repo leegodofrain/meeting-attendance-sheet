@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { AlertTriangle, Cloud, Eye, EyeOff, KeyRound, RefreshCw, Settings2 } from 'lucide-react';
 import type { CloudSyncConfig, MeetingRecord } from '../types/meeting';
 import {
@@ -6,6 +6,7 @@ import {
   hasEffectiveFlowUrls,
   normalizeCloudConfigForSave,
 } from '../utils/cloudSync';
+import { NativeDialog } from './NativeDialog';
 
 interface PasscodeInitModalProps {
   open: boolean;
@@ -29,6 +30,7 @@ export function PasscodeInitModal({
   const [isVerifying, setIsVerifying] = useState(false);
   const [error, setError] = useState<string | null>(initialError);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const titleId = useId();
 
   const urlsReady = hasEffectiveFlowUrls(config);
 
@@ -78,21 +80,23 @@ export function PasscodeInitModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 px-4 backdrop-blur-[2px]"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="passcode-init-title"
+    <NativeDialog
+      open={open}
+      onClose={isVerifying ? undefined : onUseLocalMode}
+      dismissible={!isVerifying}
+      lightDismiss={false}
+      ariaLabelledBy={titleId}
+      className="w-full max-w-md"
     >
-      <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+      <div className="w-full rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
         <div className="flex items-start gap-3">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#1e3a5f]/10 text-[#1e3a5f]">
             <KeyRound className="h-5 w-5" aria-hidden="true" />
           </div>
           <div>
-            <h2 id="passcode-init-title" className="text-base font-bold text-slate-900">
+            <h1 id={titleId} className="text-base font-bold text-slate-900">
               輸入公司通行碼以啟用雲端同步
-            </h2>
+            </h1>
             <p className="mt-1 text-xs leading-relaxed text-slate-500">
               讀取與寫入流程已使用系統預設端點，只需輸入一次公司通行碼驗證身分，之後將自動記住於此裝置。
             </p>
@@ -188,6 +192,6 @@ export function PasscodeInitModal({
           </div>
         </form>
       </div>
-    </div>
+    </NativeDialog>
   );
 }

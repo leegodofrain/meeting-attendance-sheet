@@ -8,6 +8,7 @@ export const DEFAULT_MEETING_INFO: MeetingInfo = {
   host: '林副秘書長 志明',
   organizer: '資訊發展局 數位治理科',
   notes: '請各位與會代表於會議開始前完成簽到，議程資料已同步置於座位席次。',
+  cateringInfo: '會後 16:30 於 301 會議廳門口報到處領取精緻餐盒與茶飲。',
 };
 
 /**
@@ -75,6 +76,7 @@ export function createSampleAttendees(): Attendee[] {
       checkedIn: true,
       checkedInAt: '2026-11-24 13:48:12',
       signatureDataUrl: createSampleSignature(0),
+      mealPreference: '葷食',
     },
     {
       id: 'att-02',
@@ -84,6 +86,7 @@ export function createSampleAttendees(): Attendee[] {
       checkedIn: true,
       checkedInAt: '2026-11-24 13:51:04',
       signatureDataUrl: createSampleSignature(1),
+      mealPreference: '素食',
     },
     {
       id: 'att-03',
@@ -93,6 +96,7 @@ export function createSampleAttendees(): Attendee[] {
       checkedIn: true,
       checkedInAt: '2026-11-24 13:54:39',
       signatureDataUrl: createSampleSignature(2),
+      mealPreference: '葷食',
     },
     {
       id: 'att-04',
@@ -100,6 +104,7 @@ export function createSampleAttendees(): Attendee[] {
       unit: '資訊發展局',
       title: '系統分析師',
       checkedIn: false,
+      mealPreference: '葷食',
     },
     {
       id: 'att-05',
@@ -107,6 +112,7 @@ export function createSampleAttendees(): Attendee[] {
       unit: '研究發展考核委員會',
       title: '視察',
       checkedIn: false,
+      mealPreference: '素食',
     },
     {
       id: 'att-06',
@@ -114,6 +120,7 @@ export function createSampleAttendees(): Attendee[] {
       unit: '交通運輸局',
       title: '股長',
       checkedIn: false,
+      mealPreference: '不需用餐',
     },
     {
       id: 'att-07',

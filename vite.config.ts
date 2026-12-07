@@ -28,6 +28,53 @@ export default defineConfig(() => {
           }
         },
       },
+      // Inject strict Content-Security-Policy on production builds without breaking Vite dev HMR
+      {
+        name: 'inject-production-csp',
+        apply: 'build',
+        transformIndexHtml() {
+          const connectOrigins = new Set<string>([
+            "'self'",
+            'https://*.logic.azure.com',
+            'https://*.powerplatform.com',
+            'https://*.flow.microsoft.com',
+          ]);
+          for (const envUrl of [process.env.VITE_READ_FLOW_URL, process.env.VITE_WRITE_FLOW_URL]) {
+            if (!envUrl) continue;
+            try {
+              const parsed = new URL(envUrl.trim());
+              if (parsed.protocol === 'https:') {
+                connectOrigins.add(parsed.origin);
+              }
+            } catch {
+              // Ignore malformed env values
+            }
+          }
+          const csp = [
+            "default-src 'self'",
+            "script-src 'self'",
+            "worker-src 'self' blob:",
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+            "font-src 'self' https://fonts.gstatic.com data:",
+            "img-src 'self' data: blob:",
+            `connect-src ${Array.from(connectOrigins).join(' ')}`,
+            "object-src 'none'",
+            "base-uri 'self'",
+            "form-action 'self'",
+          ].join('; ');
+
+          return [
+            {
+              tag: 'meta',
+              attrs: {
+                'http-equiv': 'Content-Security-Policy',
+                content: csp,
+              },
+              injectTo: 'head-prepend',
+            },
+          ];
+        },
+      },
     ],
     resolve: {
       alias: {

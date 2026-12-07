@@ -6,9 +6,15 @@ export interface MeetingInfo {
   host: string;
   organizer: string;
   notes: string;
+  cateringInfo?: string; // Shared catering / meal pickup instructions shown after check-in
 }
 
 export type AttendanceStatus = 'pending' | 'checked_in' | 'leave' | 'absent';
+
+export interface ProxyCheckInInfo {
+  proxyName: string;
+  proxyTitle?: string;
+}
 
 export interface Attendee {
   id: string;
@@ -22,6 +28,9 @@ export interface Attendee {
   checkedInAt?: string; // Formatted timestamp YYYY-MM-DD HH:mm:ss
   signatureDataUrl?: string; // Transparent PNG data URL
   isWalkIn?: boolean;
+  proxyName?: string; // Name of proxy attendee when attending on behalf of original invitee
+  proxyTitle?: string; // Optional title/unit of proxy attendee
+  mealPreference?: string; // Personal meal preference (e.g. 葷食, 素食, 不需用餐, or custom)
 }
 
 export interface MeetingDocument {
@@ -65,6 +74,7 @@ export interface CloudSyncConfig {
 export interface AttendanceStats {
   expected: number;
   attended: number;
+  proxyCount: number; // Subset of attended who checked in via a proxy
   leave: number;
   absent: number; // pending + explicitly marked absent
   markedAbsent: number;
@@ -80,9 +90,17 @@ export interface UnitAttendanceStat {
   rate: number;
 }
 
+export interface MealPreferenceStat {
+  meal: string;
+  total: number;
+  attended: number;
+}
+
 export type WorkspaceTab = 'checkin' | 'setup' | 'export' | 'admin' | 'cloud';
 
 export type AppViewMode = 'admin' | 'self_checkin' | 'tablet_kiosk';
+
+export type CheckInSyncResult = 'synced' | 'queued' | 'failed';
 
 export type CheckInFilter = 'all' | 'pending' | 'checked_in' | 'leave' | 'absent';
 

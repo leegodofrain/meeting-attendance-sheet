@@ -3,6 +3,7 @@ import {
   Archive,
   ArchiveRestore,
   ArrowUpRight,
+  Copy,
   Download,
   FileSpreadsheet,
   FileText,
@@ -14,12 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { MeetingRecord } from '../types/meeting';
-import {
-  computeAttendanceStats,
-  exportAllMeetingsSummaryExcel,
-  exportAttendanceExcel,
-} from '../utils/excelUtils';
-import { generateAttendancePDF } from '../utils/pdfUtils';
+import { computeAttendanceStats } from '../utils/attendanceStats';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface AdminDashboardViewProps {
@@ -30,6 +26,7 @@ interface AdminDashboardViewProps {
   lastSyncedAt: string | null;
   onOpenMeeting: (meetingId: string, targetTab: 'checkin' | 'setup' | 'export') => void;
   onCreateMeeting: () => void;
+  onCloneMeeting: (source: MeetingRecord) => void;
   onToggleArchiveMeeting: (meetingId: string) => void;
   onDeleteMeeting: (meetingId: string) => void;
   onManualSync: () => void;
@@ -55,6 +52,7 @@ export function AdminDashboardView({
   lastSyncedAt,
   onOpenMeeting,
   onCreateMeeting,
+  onCloneMeeting,
   onToggleArchiveMeeting,
   onDeleteMeeting,
   onManualSync,
@@ -159,6 +157,7 @@ export function AdminDashboardView({
   const handleExportSinglePdf = async (item: (typeof enrichedMeetings)[number]) => {
     setExportingPdfId(item.record.id);
     try {
+      const { generateAttendancePDF } = await import('../utils/pdfUtils');
       await generateAttendancePDF(item.record.info, item.record.attendees, item.stats);
       onNotify(`已下載「${item.record.info.title || '未命名會議'}」PDF 簽到冊`);
     } catch {
@@ -168,23 +167,25 @@ export function AdminDashboardView({
     }
   };
 
-  const handleExportSingleExcel = (item: (typeof enrichedMeetings)[number]) => {
+  const handleExportSingleExcel = async (item: (typeof enrichedMeetings)[number]) => {
     try {
-      exportAttendanceExcel(item.record.info, item.record.attendees, item.stats);
+      const { exportAttendanceExcel } = await import('../utils/excelUtils');
+      await exportAttendanceExcel(item.record.info, item.record.attendees, item.stats);
       onNotify(`已匯出「${item.record.info.title || '未命名會議'}」Excel 清單`);
     } catch {
       onNotify('匯出 Excel 時發生錯誤', 'error');
     }
   };
 
-  const handleExportAllExcel = () => {
+  const handleExportAllExcel = async () => {
     const targetRecords = filteredItems.map((i) => i.record);
     if (targetRecords.length === 0) {
       onNotify('目前篩選條件下無會議紀錄可匯出', 'error');
       return;
     }
     try {
-      exportAllMeetingsSummaryExcel(targetRecords);
+      const { exportAllMeetingsSummaryExcel } = await import('../utils/excelUtils');
+      await exportAllMeetingsSummaryExcel(targetRecords);
       onNotify(`已匯出全系統會議紀錄總表（共 ${targetRecords.length} 場會議）`);
     } catch {
       onNotify('匯出全系統總表失敗，請稍後再試', 'error');
@@ -233,7 +234,7 @@ export function AdminDashboardView({
 
             <button
               type="button"
-              onClick={handleExportAllExcel}
+              onClick={() => void handleExportAllExcel()}
               className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1e3a5f] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#152a46] whitespace-nowrap"
             >
               <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
@@ -365,17 +366,22 @@ export function AdminDashboardView({
         </div>
 
         {/* History Table */}
-        <div className="overflow-x-auto">
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="全系統會議歷史紀錄表格"
+          className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-[#1e3a5f]"
+        >
           <table className="w-full border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
-                <th className="px-4 py-3">狀態</th>
-                <th className="px-4 py-3">會議日期與名稱</th>
-                <th className="px-4 py-3">主辦單位 / 主持人</th>
-                <th className="px-4 py-3">出席統計</th>
-                <th className="px-4 py-3 text-center">文件</th>
-                <th className="px-4 py-3">紀錄時間</th>
-                <th className="px-4 py-3 text-right">操作</th>
+                <th scope="col" className="px-4 py-3">狀態</th>
+                <th scope="col" className="px-4 py-3">會議日期與名稱</th>
+                <th scope="col" className="px-4 py-3">主辦單位 / 主持人</th>
+                <th scope="col" className="px-4 py-3">出席統計</th>
+                <th scope="col" className="px-4 py-3 text-center">文件</th>
+                <th scope="col" className="px-4 py-3">紀錄時間</th>
+                <th scope="col" className="px-4 py-3 text-right">操作</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -513,6 +519,16 @@ export function AdminDashboardView({
 
                           <button
                             type="button"
+                            onClick={() => onCloneMeeting(record)}
+                            title="複製此會議資訊與名單建立新場次"
+                            className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            <Copy className="h-3 w-3" aria-hidden="true" />
+                            複製
+                          </button>
+
+                          <button
+                            type="button"
                             disabled={exportingPdfId === record.id}
                             onClick={() => void handleExportSinglePdf(item)}
                             title="下載此場 PDF 簽到冊"
@@ -524,7 +540,7 @@ export function AdminDashboardView({
 
                           <button
                             type="button"
-                            onClick={() => handleExportSingleExcel(item)}
+                            onClick={() => void handleExportSingleExcel(item)}
                             title="匯出此場 Excel 清單"
                             className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-50"
                           >

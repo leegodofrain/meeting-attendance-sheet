@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useId } from 'react';
+import { NativeDialog } from './NativeDialog';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -21,36 +22,24 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
-  useEffect(() => {
-    if (!open) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCancel();
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [open, onCancel]);
-
-  if (!open) return null;
+  const titleId = useId();
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4 backdrop-blur-[1px]"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="confirm-dialog-title"
-      onClick={onCancel}
+    <NativeDialog
+      open={open}
+      onClose={onCancel}
+      ariaLabelledBy={titleId}
+      className="w-full max-w-md"
     >
-      <div
-        className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-lg"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h3 id="confirm-dialog-title" className="text-base font-semibold text-slate-900">
+      <div className="w-full rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+        <h1 id={titleId} className="text-base font-semibold text-slate-900">
           {title}
-        </h3>
+        </h1>
         <p className="mt-2 text-sm leading-relaxed text-slate-600">{description}</p>
         <div className="mt-6 flex items-center justify-end gap-3">
           <button
             type="button"
+            autoFocus={destructive}
             onClick={onCancel}
             className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 whitespace-nowrap shrink-0"
           >
@@ -58,6 +47,7 @@ export function ConfirmDialog({
           </button>
           <button
             type="button"
+            autoFocus={!destructive}
             onClick={onConfirm}
             className={`min-h-[40px] rounded-lg px-4 py-2 text-sm font-medium text-white transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 whitespace-nowrap shrink-0 ${
               destructive
@@ -69,6 +59,6 @@ export function ConfirmDialog({
           </button>
         </div>
       </div>
-    </div>
+    </NativeDialog>
   );
 }

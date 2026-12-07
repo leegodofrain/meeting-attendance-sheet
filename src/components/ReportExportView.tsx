@@ -1,13 +1,12 @@
 import { useMemo, useState } from 'react';
-import { Download, FileSpreadsheet, Printer } from 'lucide-react';
+import { Download, FileSpreadsheet, Printer, Utensils } from 'lucide-react';
 import {
   getAttendeeStatus,
   type AttendanceStats,
   type Attendee,
   type MeetingInfo,
 } from '../types/meeting';
-import { computeUnitStats, exportAttendanceExcel } from '../utils/excelUtils';
-import { generateAttendancePDF } from '../utils/pdfUtils';
+import { computeMealStats, computeUnitStats } from '../utils/attendanceStats';
 
 interface ReportExportViewProps {
   meeting: MeetingInfo;
@@ -26,6 +25,7 @@ export function ReportExportView({
   const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   const unitStats = useMemo(() => computeUnitStats(attendees), [attendees]);
+  const mealStats = useMemo(() => computeMealStats(attendees), [attendees]);
 
   const previewRows = useMemo(
     () =>
@@ -38,6 +38,7 @@ export function ReportExportView({
   const handleDownloadPdf = async () => {
     setIsExportingPdf(true);
     try {
+      const { generateAttendancePDF } = await import('../utils/pdfUtils');
       await generateAttendancePDF(meeting, attendees, stats, { onlyCheckedIn });
       onNotify('PDF 簽到冊已產生並開始下載', 'success');
     } catch {
@@ -47,9 +48,10 @@ export function ReportExportView({
     }
   };
 
-  const handleDownloadExcel = () => {
+  const handleDownloadExcel = async () => {
     try {
-      exportAttendanceExcel(meeting, attendees, stats);
+      const { exportAttendanceExcel } = await import('../utils/excelUtils');
+      await exportAttendanceExcel(meeting, attendees, stats);
       onNotify('Excel 報到清單已匯出歸檔', 'success');
     } catch {
       onNotify('匯出 Excel 時發生錯誤，請稍後再試。', 'error');
@@ -96,7 +98,7 @@ export function ReportExportView({
 
           <button
             type="button"
-            onClick={handleDownloadExcel}
+            onClick={() => void handleDownloadExcel()}
             className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
           >
             <FileSpreadsheet className="h-4 w-4 text-emerald-700" aria-hidden="true" />
@@ -133,16 +135,21 @@ export function ReportExportView({
           </span>
         </div>
 
-        <div className="mt-3 overflow-x-auto">
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="各單位出席統計表格"
+          className="mt-3 overflow-x-auto focus-visible:outline-2 focus-visible:outline-[#1e3a5f]"
+        >
           <table className="w-full border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
-                <th className="py-2.5 pr-4">單位名稱</th>
-                <th className="px-4 py-2.5 text-right">應到</th>
-                <th className="px-4 py-2.5 text-right">實到</th>
-                <th className="px-4 py-2.5 text-right">請假</th>
-                <th className="px-4 py-2.5 text-right">未到</th>
-                <th className="py-2.5 pl-4 text-right">出席率</th>
+                <th scope="col" className="py-2.5 pr-4">單位名稱</th>
+                <th scope="col" className="px-4 py-2.5 text-right">應到</th>
+                <th scope="col" className="px-4 py-2.5 text-right">實到</th>
+                <th scope="col" className="px-4 py-2.5 text-right">請假</th>
+                <th scope="col" className="px-4 py-2.5 text-right">未到</th>
+                <th scope="col" className="py-2.5 pl-4 text-right">出席率</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -178,6 +185,42 @@ export function ReportExportView({
           </table>
         </div>
       </section>
+
+      {/* Catering & Meal Preference Breakdown */}
+      {(mealStats.length > 0 || meeting.cateringInfo?.trim()) && (
+        <section className="no-print rounded-xl border border-slate-200 bg-white p-6">
+          <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-slate-200 pb-3">
+            <h2 className="inline-flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <Utensils className="h-4 w-4 text-amber-600" aria-hidden="true" />
+              餐飲份數統計
+            </h2>
+            {meeting.cateringInfo?.trim() && (
+              <span className="text-xs text-slate-500">{meeting.cateringInfo.trim()}</span>
+            )}
+          </div>
+
+          {mealStats.length > 0 && (
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {mealStats.map((m) => (
+                <div
+                  key={m.meal}
+                  className="rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3"
+                >
+                  <p className="text-xs font-medium text-slate-500">{m.meal}</p>
+                  <div className="mt-1 flex items-baseline gap-2">
+                    <span className="font-mono text-xl font-bold text-slate-900 tabular-nums">
+                      {m.total}
+                    </span>
+                    <span className="text-xs text-emerald-700 tabular-nums">
+                      已報到 {m.attended} 份
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Formal A4 Document Preview Sheet */}
       <section className="print-only-sheet mx-auto max-w-[920px] rounded-xl border border-slate-200 bg-white p-6 shadow-xs sm:p-10">
@@ -219,7 +262,9 @@ export function ReportExportView({
             </p>
           </div>
           <div className="px-3 py-3 text-center">
-            <p className="text-[11px] font-medium text-slate-500">實到人數</p>
+            <p className="text-[11px] font-medium text-slate-500">
+              實到人數{stats.proxyCount > 0 ? `（含代理 ${stats.proxyCount}）` : ''}
+            </p>
             <p className="mt-0.5 font-mono text-lg font-bold text-emerald-700 tabular-nums">
               {stats.attended} 人
             </p>
@@ -247,15 +292,20 @@ export function ReportExportView({
         {/* Roster & Signature Table */}
         <div className="mt-6">
           <h3 className="text-sm font-semibold text-slate-900">與會人員名冊及簽名欄</h3>
-          <div className="mt-2.5 overflow-x-auto">
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="與會人員名冊及簽名表格"
+            className="mt-2.5 overflow-x-auto focus-visible:outline-2 focus-visible:outline-[#1e3a5f]"
+          >
             <table className="w-full border-collapse border border-slate-300 text-left text-sm">
               <thead>
                 <tr className="bg-slate-100 text-xs font-semibold text-slate-800">
-                  <th className="w-14 border border-slate-300 px-3 py-2.5 text-center">序號</th>
-                  <th className="w-44 border border-slate-300 px-3 py-2.5">單位</th>
-                  <th className="w-36 border border-slate-300 px-3 py-2.5">姓名 / 職稱</th>
-                  <th className="w-32 border border-slate-300 px-3 py-2.5 text-center">報到時間</th>
-                  <th className="min-w-[180px] border border-slate-300 px-3 py-2.5 text-center">
+                  <th scope="col" className="w-14 border border-slate-300 px-3 py-2.5 text-center">序號</th>
+                  <th scope="col" className="w-44 border border-slate-300 px-3 py-2.5">單位</th>
+                  <th scope="col" className="w-36 border border-slate-300 px-3 py-2.5">姓名 / 職稱</th>
+                  <th scope="col" className="w-32 border border-slate-300 px-3 py-2.5 text-center">報到時間</th>
+                  <th scope="col" className="min-w-[180px] border border-slate-300 px-3 py-2.5 text-center">
                     手寫簽名
                   </th>
                 </tr>
@@ -286,11 +336,23 @@ export function ReportExportView({
                           {person.title && (
                             <div className="text-[11px] text-slate-500">{person.title}</div>
                           )}
+                          {st === 'checked_in' && person.proxyName && (
+                            <div className="mt-0.5 text-[11px] font-medium text-indigo-700">
+                              代理：{person.proxyName}
+                              {person.proxyTitle ? `（${person.proxyTitle}）` : ''}
+                            </div>
+                          )}
                         </td>
                         <td className="border border-slate-300 px-3 py-2 text-center">
                           {st === 'checked_in' ? (
                             <div>
-                              <div className="text-xs font-semibold text-emerald-700">已報到</div>
+                              <div
+                                className={`text-xs font-semibold ${
+                                  person.proxyName ? 'text-indigo-700' : 'text-emerald-700'
+                                }`}
+                              >
+                                {person.proxyName ? '代理報到' : '已報到'}
+                              </div>
                               <div className="font-mono text-[11px] text-slate-500 tabular-nums">
                                 {person.checkedInAt?.split(' ')[1] ?? person.checkedInAt}
                               </div>

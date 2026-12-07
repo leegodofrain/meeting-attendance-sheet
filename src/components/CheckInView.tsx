@@ -11,6 +11,7 @@ import {
   Search,
   UserPlus,
   UserX,
+  Utensils,
   X,
 } from 'lucide-react';
 import {
@@ -21,6 +22,7 @@ import {
   type MeetingDocAccessPolicy,
   type MeetingDocument,
   type MeetingInfo,
+  type ProxyCheckInInfo,
 } from '../types/meeting';
 import {
   formatLocalDateTimeLabel,
@@ -36,7 +38,11 @@ interface CheckInViewProps {
   documents: MeetingDocument[];
   docAccess: MeetingDocAccessPolicy;
   stats: AttendanceStats;
-  onCompleteCheckIn: (attendeeId: string, signatureDataUrl: string) => void;
+  onCompleteCheckIn: (
+    attendeeId: string,
+    signatureDataUrl: string,
+    proxy?: ProxyCheckInInfo
+  ) => void;
   onMarkStatus: (attendeeId: string, status: 'leave' | 'absent', note?: string) => void;
   onUpdateStatusNote: (attendeeId: string, note: string) => void;
   onCancelCheckIn: (attendeeId: string) => void;
@@ -75,6 +81,11 @@ export function CheckInView({
   const [isSigningMode, setIsSigningMode] = useState(false);
   const [hasInk, setHasInk] = useState(false);
 
+  // Proxy check-in state
+  const [isProxyMode, setIsProxyMode] = useState(false);
+  const [proxyName, setProxyName] = useState('');
+  const [proxyTitle, setProxyTitle] = useState('');
+
   // Walk-in quick registration state
   const [showWalkInForm, setShowWalkInForm] = useState(false);
   const [walkInName, setWalkInName] = useState('');
@@ -102,12 +113,15 @@ export function CheckInView({
     }
   }, [attendees, selectedId]);
 
-  // Reset pad when switching attendees
+  // Reset pad & proxy inputs when switching attendees
   useEffect(() => {
     setIsSigningMode(false);
     setHasInk(false);
+    setIsProxyMode(Boolean(selectedAttendee?.proxyName));
+    setProxyName(selectedAttendee?.proxyName ?? '');
+    setProxyTitle(selectedAttendee?.proxyTitle ?? '');
     signaturePadRef.current?.clear();
-  }, [selectedId]);
+  }, [selectedId, selectedAttendee?.proxyName, selectedAttendee?.proxyTitle]);
 
   const statusCounts = useMemo(() => {
     let pending = 0;
@@ -134,6 +148,7 @@ export function CheckInView({
         a.name.toLowerCase().includes(q) ||
         a.unit.toLowerCase().includes(q) ||
         (a.title?.toLowerCase().includes(q) ?? false) ||
+        (a.proxyName?.toLowerCase().includes(q) ?? false) ||
         (a.statusNote?.toLowerCase().includes(q) ?? false)
       );
     });
@@ -147,9 +162,16 @@ export function CheckInView({
 
   const handleConfirmSignature = () => {
     if (!selectedAttendee) return;
+    if (isProxyMode && !proxyName.trim()) return;
     const dataUrl = signaturePadRef.current?.exportPngDataUrl();
     if (!dataUrl) return;
-    onCompleteCheckIn(selectedAttendee.id, dataUrl);
+    const proxy: ProxyCheckInInfo | undefined = isProxyMode
+      ? {
+          proxyName: proxyName.trim(),
+          proxyTitle: proxyTitle.trim() || undefined,
+        }
+      : undefined;
+    onCompleteCheckIn(selectedAttendee.id, dataUrl, proxy);
     setIsSigningMode(false);
     setHasInk(false);
   };
@@ -258,6 +280,11 @@ export function CheckInView({
               {stats.attended}
               <span className="ml-1 font-sans text-xs font-normal text-slate-400">人</span>
             </p>
+            {stats.proxyCount > 0 && (
+              <p className="mt-0.5 text-[11px] font-medium text-indigo-700 tabular-nums">
+                含代理 {stats.proxyCount} 人
+              </p>
+            )}
           </div>
           <div className="px-5 py-4">
             <p className="text-xs font-medium text-slate-500">請假人數</p>
@@ -541,7 +568,11 @@ export function CheckInView({
                         </div>
                         <p className="mt-0.5 truncate text-xs text-slate-500">
                           {person.unit}
+                          {person.mealPreference ? ` · ${person.mealPreference}` : ''}
                           {person.isWalkIn ? ' · 現場補登' : ''}
+                          {st === 'checked_in' && person.proxyName
+                            ? ` · 代理：${person.proxyName}`
+                            : ''}
                           {person.statusNote && (st === 'leave' || st === 'absent')
                             ? ` · ${person.statusNote}`
                             : ''}
@@ -706,7 +737,42 @@ export function CheckInView({
 
               {/* Body Area: Signature Pad OR Checked-In Preview OR Leave/Absent Desk Panel */}
               {showPad ? (
-                <div className="flex flex-1 flex-col justify-between gap-6">
+                <div className="flex flex-1 flex-col justify-between gap-5">
+                  {/* Proxy Check-In Toggle & Inputs */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                    <label className="flex cursor-pointer items-center gap-2.5 text-xs font-semibold text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={isProxyMode}
+                        onChange={(e) => setIsProxyMode(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-[#1e3a5f] focus:ring-[#1e3a5f]"
+                      />
+                      由他人代理出席（代簽）
+                      <span className="font-normal text-slate-500">
+                        — 代理出席仍計入實到人數，並於 PDF / Excel 標註代理人
+                      </span>
+                    </label>
+
+                    {isProxyMode && (
+                      <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <input
+                          type="text"
+                          value={proxyName}
+                          onChange={(e) => setProxyName(e.target.value)}
+                          placeholder="代理人姓名 *"
+                          className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
+                        />
+                        <input
+                          type="text"
+                          value={proxyTitle}
+                          onChange={(e) => setProxyTitle(e.target.value)}
+                          placeholder="代理人職稱／部門（選填）"
+                          className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
+                        />
+                      </div>
+                    )}
+                  </div>
+
                   <SignaturePad ref={signaturePadRef} onStrokeChange={setHasInk} />
 
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5">
@@ -745,11 +811,15 @@ export function CheckInView({
                       <button
                         type="button"
                         onClick={handleConfirmSignature}
-                        disabled={!hasInk}
+                        disabled={!hasInk || (isProxyMode && !proxyName.trim())}
                         className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#1e3a5f] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#152a46] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1e3a5f] whitespace-nowrap shrink-0"
                       >
                         <Check className="h-4 w-4" aria-hidden="true" />
-                        {selectedStatus === 'checked_in' ? '儲存新簽名' : '完成報到'}
+                        {selectedStatus === 'checked_in'
+                          ? '儲存新簽名'
+                          : isProxyMode
+                            ? '完成代理報到'
+                            : '完成報到'}
                       </button>
                     </div>
                   </div>
@@ -758,8 +828,16 @@ export function CheckInView({
                 <div className="flex flex-1 flex-col justify-between gap-6">
                   {/* Saved Signature Preview Box */}
                   <div className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between text-xs text-slate-500">
-                      <span>已歸檔手寫簽名</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span>已歸檔手寫簽名</span>
+                        {selectedAttendee.proxyName && (
+                          <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700">
+                            代理出席：{selectedAttendee.proxyName}
+                            {selectedAttendee.proxyTitle ? `（${selectedAttendee.proxyTitle}）` : ''}
+                          </span>
+                        )}
+                      </div>
                       <span className="font-mono tabular-nums">
                         報到時間：{selectedAttendee.checkedInAt}
                       </span>
@@ -775,6 +853,35 @@ export function CheckInView({
                         <p className="text-sm text-slate-400">（無簽名影像）</p>
                       )}
                     </div>
+
+                    {(selectedAttendee.mealPreference || meeting.cateringInfo?.trim()) && (
+                      <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                            <Utensils className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
+                            餐飲資訊提醒
+                          </span>
+                          {selectedAttendee.mealPreference && (
+                            <span
+                              className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                                selectedAttendee.mealPreference.includes('素')
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : selectedAttendee.mealPreference.includes('不需')
+                                    ? 'bg-slate-200 text-slate-700'
+                                    : 'bg-amber-200/80 text-amber-950'
+                              }`}
+                            >
+                              餐點：{selectedAttendee.mealPreference}
+                            </span>
+                          )}
+                        </div>
+                        {meeting.cateringInfo?.trim() && (
+                          <p className="mt-1.5 text-xs leading-relaxed text-amber-950/90">
+                            {meeting.cateringInfo.trim()}
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Post-Check-in Actions */}

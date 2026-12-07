@@ -21,10 +21,13 @@ import {
   DEFAULT_READ_FLOW_URL,
   DEFAULT_WRITE_FLOW_URL,
   fetchCloudState,
+  getEffectiveReadUrl,
+  getEffectiveWriteUrl,
   hasCustomFlowUrls,
   hasDefaultFlowUrls,
   hasEffectiveFlowUrls,
   normalizeCloudConfigForSave,
+  validateFlowUrl,
 } from '../utils/cloudSync';
 
 interface CloudSyncViewProps {
@@ -184,6 +187,19 @@ export function CloudSyncView({
         ok: false,
         text: '尚未設定讀取或寫入流程網址，請於系統預設常數（.env / cloudSync.ts）或下方「進階設定」中填入。',
       });
+      return;
+    }
+
+    const readCheck = validateFlowUrl(getEffectiveReadUrl(draft));
+    if (!readCheck.ok) {
+      setShowAdvancedUrls(true);
+      setTestResult({ ok: false, text: `讀取流程網址不合法：${readCheck.reason}` });
+      return;
+    }
+    const writeCheck = validateFlowUrl(getEffectiveWriteUrl(draft));
+    if (!writeCheck.ok) {
+      setShowAdvancedUrls(true);
+      setTestResult({ ok: false, text: `寫入流程網址不合法：${writeCheck.reason}` });
       return;
     }
 
@@ -377,7 +393,7 @@ export function CloudSyncView({
                       onChange={(e) => setDraft((d) => ({ ...d, readUrl: e.target.value }))}
                       placeholder={
                         DEFAULT_READ_FLOW_URL
-                          ? `留空則使用預設：${DEFAULT_READ_FLOW_URL}`
+                          ? '已設定系統預設常數（留空即自動採用）'
                           : 'https://prod-xx.eastasia.logic.azure.com:443/workflows/...'
                       }
                       className="mt-1.5 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
@@ -404,7 +420,7 @@ export function CloudSyncView({
                       onChange={(e) => setDraft((d) => ({ ...d, writeUrl: e.target.value }))}
                       placeholder={
                         DEFAULT_WRITE_FLOW_URL
-                          ? `留空則使用預設：${DEFAULT_WRITE_FLOW_URL}`
+                          ? '已設定系統預設常數（留空即自動採用）'
                           : 'https://prod-xx.eastasia.logic.azure.com:443/workflows/...'
                       }
                       className="mt-1.5 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"

@@ -235,7 +235,11 @@ function drawFirstPageHeader(
   const statH = 14.5;
   const statCols = [
     { label: '應到人數', value: `${stats.expected} 人`, accent: '#0f172a' },
-    { label: '實到人數', value: `${stats.attended} 人`, accent: '#15803d' },
+    {
+      label: stats.proxyCount > 0 ? `實到人數（含代理${stats.proxyCount}）` : '實到人數',
+      value: `${stats.attended} 人`,
+      accent: '#15803d',
+    },
     { label: '請假人數', value: `${stats.leave} 人`, accent: '#1d4ed8' },
     { label: '未到人數', value: `${stats.absent} 人`, accent: '#b45309' },
     { label: '出席率', value: `${stats.rate.toFixed(1)}%`, accent: '#1e3a5f' },
@@ -408,9 +412,29 @@ export async function generateAttendancePDF(
       }
       colX += COLUMNS[1].widthMm;
 
-      // Col 2: Name (+ Title)
+      // Col 2: Name (+ Title or Proxy)
+      const attStatus = getAttendeeStatus(attendee);
+      const hasProxy = attStatus === 'checked_in' && Boolean(attendee.proxyName?.trim());
       ctx.textAlign = 'left';
-      if (attendee.title) {
+      if (hasProxy) {
+        ctx.fillStyle = '#0f172a';
+        ctx.font = `600 ${mm(3.15)}px ${FONT_FAMILY}`;
+        ctx.fillText(
+          wrapText(ctx, attendee.name, mm(COLUMNS[2].widthMm - 6), 1)[0],
+          mm(colX + 3),
+          mm(centerY - 2.3)
+        );
+        ctx.fillStyle = '#4338ca';
+        ctx.font = `500 ${mm(2.45)}px ${FONT_FAMILY}`;
+        const proxyLabel = attendee.proxyTitle
+          ? `代：${attendee.proxyName}（${attendee.proxyTitle}）`
+          : `代：${attendee.proxyName}`;
+        ctx.fillText(
+          wrapText(ctx, proxyLabel, mm(COLUMNS[2].widthMm - 6), 1)[0],
+          mm(colX + 3),
+          mm(centerY + 2.4)
+        );
+      } else if (attendee.title) {
         ctx.fillStyle = '#0f172a';
         ctx.font = `600 ${mm(3.2)}px ${FONT_FAMILY}`;
         ctx.fillText(wrapText(ctx, attendee.name, mm(COLUMNS[2].widthMm - 6), 1)[0], mm(colX + 3), mm(centerY - 2.2));
@@ -425,12 +449,11 @@ export async function generateAttendancePDF(
       colX += COLUMNS[2].widthMm;
 
       // Col 3: Check-in Status / Time
-      const attStatus = getAttendeeStatus(attendee);
       ctx.textAlign = 'center';
       if (attStatus === 'checked_in') {
-        ctx.fillStyle = '#15803d';
+        ctx.fillStyle = hasProxy ? '#4338ca' : '#15803d';
         ctx.font = `600 ${mm(2.7)}px ${FONT_FAMILY}`;
-        ctx.fillText('已報到', mm(colX + COLUMNS[3].widthMm / 2), mm(centerY - 2.1));
+        ctx.fillText(hasProxy ? '代理報到' : '已報到', mm(colX + COLUMNS[3].widthMm / 2), mm(centerY - 2.1));
         ctx.fillStyle = '#475569';
         ctx.font = `400 ${mm(2.5)}px ${MONO_FAMILY}`;
         ctx.fillText(formatTimeShort(attendee.checkedInAt), mm(colX + COLUMNS[3].widthMm / 2), mm(centerY + 2.3));

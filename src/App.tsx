@@ -1,19 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import type {
   AppViewMode,
   AttendanceStatus,
   Attendee,
+  CheckInSyncResult,
   CloudSyncConfig,
   MeetingDocAccessPolicy,
   MeetingDocument,
   MeetingInfo,
   MeetingRecord,
+  ProxyCheckInInfo,
   WorkspaceTab,
 } from './types/meeting';
 import { createSampleAttendees, DEFAULT_MEETING_INFO } from './data/sampleData';
-import { computeAttendanceStats } from './utils/excelUtils';
-import { generateAttendancePDF } from './utils/pdfUtils';
+import { computeAttendanceStats } from './utils/attendanceStats';
 import {
   CloudAuthError,
   CloudDocExpiredError,
@@ -22,6 +23,7 @@ import {
   fetchCloudState,
   getEffectiveReadUrl,
   hasEffectiveFlowUrls,
+  isRetryableCloudError,
   normalizeCloudConfigForSave,
   parseMeetingShareHash,
   parseQuickConnectHash,
@@ -34,28 +36,65 @@ import {
   syncUpsertMeeting,
 } from './utils/cloudSync';
 import {
+  buildPendingSyncKey,
+  enqueuePendingAttendee,
+  getAllPendingAttendees,
+  incrementPendingRetry,
+  loadCloudMeetingsSnapshot,
+  overlayPendingQueueOnMeetings,
+  removePendingAttendee,
+  saveCloudMeetingsSnapshot,
+  type PendingAttendeeSyncItem,
+} from './utils/offlineQueue';
+import {
   arrayBufferToBase64,
   deleteLocalDocBinary,
+  deriveDefaultDocAccessEnd,
   getEffectiveDocAccessPolicy,
   loadLocalDocBinary,
   saveLocalDocBinary,
 } from './utils/docStorage';
-import { CheckInView } from './components/CheckInView';
-import { SetupView } from './components/SetupView';
-import { ReportExportView } from './components/ReportExportView';
-import { CloudSyncView } from './components/CloudSyncView';
 import { MeetingSwitcherBar } from './components/MeetingSwitcherBar';
 import { PasscodeInitModal } from './components/PasscodeInitModal';
-import { MeetingQrModal } from './components/MeetingQrModal';
-import { SelfCheckInView } from './components/SelfCheckInView';
-import { TabletKioskView } from './components/TabletKioskView';
-import { AdminDashboardView } from './components/AdminDashboardView';
-import { inspectPdfPageCount, SecurePdfViewer } from './components/SecurePdfViewer';
+import type { CloneMeetingOptions } from './components/CloneMeetingModal';
+
+// Code-split views & heavy modals so initial load stays fast on mobile & tablets
+const CheckInView = lazy(() =>
+  import('./components/CheckInView').then((m) => ({ default: m.CheckInView }))
+);
+const SetupView = lazy(() =>
+  import('./components/SetupView').then((m) => ({ default: m.SetupView }))
+);
+const ReportExportView = lazy(() =>
+  import('./components/ReportExportView').then((m) => ({ default: m.ReportExportView }))
+);
+const CloudSyncView = lazy(() =>
+  import('./components/CloudSyncView').then((m) => ({ default: m.CloudSyncView }))
+);
+const AdminDashboardView = lazy(() =>
+  import('./components/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView }))
+);
+const SelfCheckInView = lazy(() =>
+  import('./components/SelfCheckInView').then((m) => ({ default: m.SelfCheckInView }))
+);
+const TabletKioskView = lazy(() =>
+  import('./components/TabletKioskView').then((m) => ({ default: m.TabletKioskView }))
+);
+const MeetingQrModal = lazy(() =>
+  import('./components/MeetingQrModal').then((m) => ({ default: m.MeetingQrModal }))
+);
+const CloneMeetingModal = lazy(() =>
+  import('./components/CloneMeetingModal').then((m) => ({ default: m.CloneMeetingModal }))
+);
+const SecurePdfViewer = lazy(() =>
+  import('./components/SecurePdfViewer').then((m) => ({ default: m.SecurePdfViewer }))
+);
 
 const STORAGE_KEY_V2 = 'huiqiantong_meetings_v2';
 const STORAGE_KEY_V1 = 'huiqiantong_meeting_checkin_v1';
 const CLOUD_CONFIG_KEY = 'huiqiantong_cloud_config_v1';
 const SESSION_MODE_KEY = 'huiqiantong_session_mode_v1';
+const SESSION_CLOUD_CONFIG_KEY = 'huiqiantong_session_cloud_config_v1';
 
 interface StoredV2State {
   meetings: MeetingRecord[];
@@ -155,10 +194,36 @@ function loadSavedCloudConfig(): CloudSyncConfig {
   return DEFAULT_CLOUD_CONFIG;
 }
 
+function loadSessionCloudConfig(): CloudSyncConfig | null {
+  try {
+    const raw = sessionStorage.getItem(SESSION_CLOUD_CONFIG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<CloudSyncConfig>;
+      return normalizeCloudConfigForSave({ ...DEFAULT_CLOUD_CONFIG, ...parsed });
+    }
+  } catch {
+    // Ignore sessionStorage errors
+  }
+  return null;
+}
+
+function saveSessionCloudConfig(config: CloudSyncConfig | null): void {
+  try {
+    if (!config) {
+      sessionStorage.removeItem(SESSION_CLOUD_CONFIG_KEY);
+    } else {
+      sessionStorage.setItem(SESSION_CLOUD_CONFIG_KEY, JSON.stringify(config));
+    }
+  } catch {
+    // Ignore sessionStorage errors
+  }
+}
+
 function saveSessionMode(mode: AppViewMode, meetingId: string | null): void {
   try {
     if (mode === 'admin' || !meetingId) {
       sessionStorage.removeItem(SESSION_MODE_KEY);
+      sessionStorage.removeItem(SESSION_CLOUD_CONFIG_KEY);
     } else {
       sessionStorage.setItem(SESSION_MODE_KEY, JSON.stringify({ mode, meetingId }));
     }
@@ -172,6 +237,7 @@ function loadInitialLaunchState(): InitialLaunchState {
 
   try {
     // 1. Check per-meeting QR check-in (#checkin=...) or public tablet kiosk (#kiosk=...)
+    // Security: QR credentials are stored ONLY in sessionStorage (never persisted to localStorage)
     const shareHash = parseMeetingShareHash(window.location.hash);
     if (shareHash) {
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
@@ -181,15 +247,15 @@ function loadInitialLaunchState(): InitialLaunchState {
         ? normalizeCloudConfigForSave({
             ...savedCloud,
             ...shareHash.cloudConfig,
-            readUrl: shareHash.cloudConfig.readUrl || savedCloud.readUrl,
-            writeUrl: shareHash.cloudConfig.writeUrl || savedCloud.writeUrl,
+            readUrl: savedCloud.readUrl,
+            writeUrl: savedCloud.writeUrl,
             passcode: shareHash.cloudConfig.passcode || savedCloud.passcode,
             enabled: Boolean(shareHash.cloudConfig.passcode || savedCloud.passcode),
           })
         : savedCloud;
 
       if (shareHash.cloudConfig) {
-        localStorage.setItem(CLOUD_CONFIG_KEY, JSON.stringify(mergedCloud));
+        saveSessionCloudConfig(mergedCloud);
       }
 
       return {
@@ -202,10 +268,15 @@ function loadInitialLaunchState(): InitialLaunchState {
     // 2. Check iPad Quick-Connect URL hash (#connect=...)
     const fromHash = parseQuickConnectHash(window.location.hash);
     if (fromHash) {
-      localStorage.setItem(CLOUD_CONFIG_KEY, JSON.stringify(fromHash));
+      const mergedFromHash = normalizeCloudConfigForSave({
+        ...fromHash,
+        readUrl: savedCloud.readUrl,
+        writeUrl: savedCloud.writeUrl,
+      });
+      localStorage.setItem(CLOUD_CONFIG_KEY, JSON.stringify(mergedFromHash));
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
       return {
-        cloudConfig: fromHash,
+        cloudConfig: mergedFromHash,
         viewMode: 'admin',
         lockedMeetingId: null,
       };
@@ -219,8 +290,9 @@ function loadInitialLaunchState(): InitialLaunchState {
         (parsed.mode === 'self_checkin' || parsed.mode === 'tablet_kiosk') &&
         parsed.meetingId
       ) {
+        const sessionCloud = loadSessionCloudConfig();
         return {
-          cloudConfig: savedCloud,
+          cloudConfig: sessionCloud ?? savedCloud,
           viewMode: parsed.mode,
           lockedMeetingId: parsed.meetingId,
         };
@@ -260,6 +332,7 @@ export default function App() {
   const [openCloudAdvanced, setOpenCloudAdvanced] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
   const [adminPreviewDoc, setAdminPreviewDoc] = useState<MeetingDocument | null>(null);
+  const [cloneSourceMeeting, setCloneSourceMeeting] = useState<MeetingRecord | null>(null);
   const [hasCompletedInitialPull, setHasCompletedInitialPull] = useState<boolean>(
     () => !initialLaunch.cloudConfig.enabled
   );
@@ -268,6 +341,11 @@ export default function App() {
   const [isHeaderExporting, setIsHeaderExporting] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  );
+  const [pendingQueue, setPendingQueue] = useState<PendingAttendeeSyncItem[]>([]);
+  const [isFlushingQueue, setIsFlushingQueue] = useState(false);
 
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
@@ -279,6 +357,15 @@ export default function App() {
   const inFlightWritesRef = useRef(0);
   const writeEpochRef = useRef(0);
   const syncPausedUntilRef = useRef(0);
+  const pendingQueueRef = useRef<PendingAttendeeSyncItem[]>([]);
+  const isFlushingRef = useRef(false);
+  const hasCompletedInitialPullRef = useRef(!initialLaunch.cloudConfig.enabled);
+  const hasHydratedOfflineRef = useRef(false);
+
+  const updatePendingQueueState = useCallback((next: PendingAttendeeSyncItem[]) => {
+    pendingQueueRef.current = next;
+    setPendingQueue(next);
+  }, []);
 
   const runCloudWrite = useCallback(async <T,>(task: () => Promise<T>): Promise<T> => {
     writeEpochRef.current += 1;
@@ -301,25 +388,111 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  // Track browser online / offline connectivity
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  // Hydrate offline pending check-in queue & cached cloud snapshot on mount
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const [queue, cachedSnapshot] = await Promise.all([
+        getAllPendingAttendees(),
+        loadCloudMeetingsSnapshot(),
+      ]);
+      if (cancelled) return;
+      updatePendingQueueState(queue);
+
+      if (initialLaunch.cloudConfig.enabled && cachedSnapshot && cachedSnapshot.length > 0) {
+        const merged = overlayPendingQueueOnMeetings(cachedSnapshot, queue);
+        if (!hasCompletedInitialPullRef.current) {
+          setMeetings(merged);
+          setActiveMeetingId((prevId) => {
+            if (
+              initialLaunch.lockedMeetingId &&
+              merged.some((m) => m.id === initialLaunch.lockedMeetingId)
+            ) {
+              return initialLaunch.lockedMeetingId;
+            }
+            if (merged.some((m) => m.id === prevId)) {
+              return prevId;
+            }
+            const firstActive = merged.find((m) => m.status !== 'archived');
+            return (firstActive ?? merged[0]).id;
+          });
+          if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            hasCompletedInitialPullRef.current = true;
+            setHasCompletedInitialPull(true);
+          }
+        } else if (queue.length > 0) {
+          setMeetings((prev) => overlayPendingQueueOnMeetings(prev, queue));
+        }
+      } else if (queue.length > 0) {
+        setMeetings((prev) => overlayPendingQueueOnMeetings(prev, queue));
+      }
+
+      hasHydratedOfflineRef.current = true;
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Hydrate once on mount using initialLaunch values
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Security: in locked self-check-in / kiosk mode, only cache the single locked meeting in IndexedDB
+  const scopeSnapshotForStorage = useCallback(
+    (allMeetings: MeetingRecord[]): MeetingRecord[] => {
+      if (viewMode !== 'admin' && lockedMeetingId) {
+        return allMeetings.filter((m) => m.id === lockedMeetingId);
+      }
+      return allMeetings;
+    },
+    [viewMode, lockedMeetingId]
+  );
+
+  // Persist cloud meetings snapshot to IndexedDB so accidental offline reloads keep the roster & signatures
+  useEffect(() => {
+    if (!cloudConfig.enabled || !hasCompletedInitialPull || !hasHydratedOfflineRef.current) return;
+    const scoped = scopeSnapshotForStorage(meetings);
+    if (scoped.length === 0) return;
+    const timer = window.setTimeout(() => {
+      void saveCloudMeetingsSnapshot(scoped);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [meetings, cloudConfig.enabled, hasCompletedInitialPull, scopeSnapshotForStorage]);
+
   // Persist local state when in local mode
   useEffect(() => {
-    if (cloudConfig.enabled) return;
+    if (cloudConfig.enabled || viewMode !== 'admin') return;
     try {
       const payload: StoredV2State = { meetings, activeMeetingId };
       localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(payload));
     } catch {
       // Ignore quota errors gracefully
     }
-  }, [meetings, activeMeetingId, cloudConfig.enabled]);
+  }, [meetings, activeMeetingId, cloudConfig.enabled, viewMode]);
 
-  // Persist cloud config
+  // Persist cloud config: admin mode uses localStorage; QR/kiosk modes stay isolated in sessionStorage
   useEffect(() => {
     try {
-      localStorage.setItem(CLOUD_CONFIG_KEY, JSON.stringify(cloudConfig));
+      if (viewMode === 'admin') {
+        localStorage.setItem(CLOUD_CONFIG_KEY, JSON.stringify(cloudConfig));
+      } else {
+        saveSessionCloudConfig(cloudConfig);
+      }
     } catch {
       // Ignore storage errors
     }
-  }, [cloudConfig]);
+  }, [cloudConfig, viewMode]);
 
   const activeMeeting = useMemo(() => {
     return meetings.find((m) => m.id === activeMeetingId) ?? meetings[0];
@@ -343,16 +516,21 @@ export default function App() {
   const applyRemoteMeetings = useCallback(
     (remote: MeetingRecord[]) => {
       if (remote.length > 0) {
-        setMeetings(remote);
+        const merged = overlayPendingQueueOnMeetings(remote, pendingQueueRef.current);
+        setMeetings(merged);
+        const scoped = scopeSnapshotForStorage(merged);
+        if (scoped.length > 0) {
+          void saveCloudMeetingsSnapshot(scoped);
+        }
         setActiveMeetingId((prevId) => {
-          if (lockedMeetingId && remote.some((m) => m.id === lockedMeetingId)) {
+          if (lockedMeetingId && merged.some((m) => m.id === lockedMeetingId)) {
             return lockedMeetingId;
           }
-          if (remote.some((m) => m.id === prevId)) {
+          if (merged.some((m) => m.id === prevId)) {
             return prevId;
           }
-          const firstActive = remote.find((m) => m.status !== 'archived');
-          return (firstActive ?? remote[0]).id;
+          const firstActive = merged.find((m) => m.status !== 'archived');
+          return (firstActive ?? merged[0]).id;
         });
       } else {
         // Remote SharePoint Lists are currently empty; keep existing local draft instead of wiping the form every poll
@@ -382,9 +560,10 @@ export default function App() {
         });
       }
       setLastSyncedAt(formatClockNow());
+      hasCompletedInitialPullRef.current = true;
       setHasCompletedInitialPull(true);
     },
-    [lockedMeetingId]
+    [lockedMeetingId, scopeSnapshotForStorage]
   );
 
   const handleCloudAuthFailure = useCallback((err: CloudAuthError) => {
@@ -403,9 +582,105 @@ export default function App() {
     [handleCloudAuthFailure, notify]
   );
 
+  const flushOfflineQueue = useCallback(
+    async (cfg: CloudSyncConfig, showToast = true): Promise<number> => {
+      if (!cfg.enabled || isFlushingRef.current || pendingQueueRef.current.length === 0) {
+        return 0;
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if (showToast) {
+          notify('目前仍處於離線狀態，恢復連線後將自動補傳', 'error');
+        }
+        return 0;
+      }
+
+      isFlushingRef.current = true;
+      setIsFlushingQueue(true);
+      let flushedCount = 0;
+
+      try {
+        const snapshot = [...pendingQueueRef.current];
+        for (const item of snapshot) {
+          try {
+            const spItemId = await runCloudWrite(() =>
+              syncUpsertAttendee(cfg, item.meetingCode, item.attendee)
+            );
+            flushedCount += 1;
+
+            // Only remove from queue if the attendee was not re-signed locally while upload was in flight
+            const latestInQueue = pendingQueueRef.current.find((q) => q.key === item.key);
+            const wasUpdatedDuringUpload =
+              latestInQueue &&
+              (latestInQueue.attendee.checkedInAt !== item.attendee.checkedInAt ||
+                latestInQueue.attendee.signatureDataUrl !== item.attendee.signatureDataUrl);
+
+            if (!wasUpdatedDuringUpload) {
+              const nextQueue = await removePendingAttendee(item.key);
+              updatePendingQueueState(nextQueue);
+            }
+
+            if (spItemId !== undefined && item.attendee.spItemId !== spItemId) {
+              setMeetings((prev) =>
+                prev.map((m) =>
+                  m.id !== item.meetingCode
+                    ? m
+                    : {
+                        ...m,
+                        attendees: m.attendees.map((a) =>
+                          a.id === item.attendee.id ? { ...a, spItemId } : a
+                        ),
+                      }
+                )
+              );
+            }
+          } catch (err) {
+            if (err instanceof CloudAuthError) {
+              handleCloudAuthFailure(err);
+              notify(err.message, 'error');
+              break;
+            }
+            await incrementPendingRetry(item.key);
+            if (showToast) {
+              notify(
+                isRetryableCloudError(err)
+                  ? '目前網路不穩，尚未補傳的簽到紀錄將稍後自動重試'
+                  : err instanceof Error
+                    ? err.message
+                    : '補傳部分紀錄失敗，將保留於暫存佇列',
+                'error'
+              );
+            }
+            break;
+          }
+        }
+      } finally {
+        isFlushingRef.current = false;
+        setIsFlushingQueue(false);
+        if (flushedCount > 0) {
+          setLastSyncedAt(formatClockNow());
+          if (showToast) {
+            notify(`已完成補傳 ${flushedCount} 筆離線簽到紀錄至 SharePoint`);
+          }
+        }
+      }
+
+      return flushedCount;
+    },
+    [handleCloudAuthFailure, notify, runCloudWrite, updatePendingQueueState]
+  );
+
   const pullFromCloud = useCallback(
     async (cfg: CloudSyncConfig, silent = false) => {
       if (!cfg.enabled || !getEffectiveReadUrl(cfg) || isSyncingRef.current) return;
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if (!silent) {
+          notify('目前處於離線狀態，簽到紀錄已安全暫存於本機', 'error');
+        }
+        hasCompletedInitialPullRef.current = true;
+        setHasCompletedInitialPull(true);
+        return;
+      }
 
       // Skip background auto-poll while any write/debounce is in-flight or within cooldown
       if (
@@ -416,6 +691,11 @@ export default function App() {
           Date.now() < syncPausedUntilRef.current)
       ) {
         return;
+      }
+
+      // Flush-Before-Pull: upload any queued offline check-ins before pulling remote state
+      if (pendingQueueRef.current.length > 0) {
+        await flushOfflineQueue(cfg, !silent);
       }
 
       const epochAtStart = writeEpochRef.current;
@@ -440,14 +720,44 @@ export default function App() {
       } finally {
         isSyncingRef.current = false;
         setIsSyncing(false);
+        hasCompletedInitialPullRef.current = true;
         setHasCompletedInitialPull(true);
       }
     },
-    [applyRemoteMeetings, handleCloudAuthFailure, notify]
+    [applyRemoteMeetings, flushOfflineQueue, handleCloudAuthFailure, notify]
   );
 
   const isEditingTabPaused =
     viewMode === 'admin' && (activeTab === 'setup' || activeTab === 'cloud');
+
+  // Auto-flush offline queue & refresh immediately when browser regains network connectivity
+  const prevOnlineRef = useRef(isOnline);
+  useEffect(() => {
+    const wasOffline = !prevOnlineRef.current;
+    prevOnlineRef.current = isOnline;
+    if (!wasOffline || !isOnline || !cloudConfig.enabled) return;
+
+    void (async () => {
+      if (pendingQueueRef.current.length > 0) {
+        await flushOfflineQueue(cloudConfig, true);
+      }
+      if (!isEditingTabPaused) {
+        syncPausedUntilRef.current = 0;
+        await pullFromCloud(cloudConfig, true);
+      }
+    })();
+  }, [isOnline, cloudConfig, isEditingTabPaused, flushOfflineQueue, pullFromCloud]);
+
+  // Periodic background retry every 10s whenever online and offline queue still has items
+  useEffect(() => {
+    if (!cloudConfig.enabled || !isOnline || pendingQueue.length === 0) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void flushOfflineQueue(cloudConfig, true);
+      }
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [cloudConfig, isOnline, pendingQueue.length, flushOfflineQueue]);
 
   // Auto-sync on mount and at configured interval when Cloud Mode is enabled (paused during editing tabs)
   useEffect(() => {
@@ -489,12 +799,17 @@ export default function App() {
   );
 
   const pushAttendeeToCloud = useCallback(
-    async (meetingCode: string, updatedAttendee: Attendee): Promise<boolean> => {
-      if (!cloudConfig.enabled) return true;
+    async (meetingCode: string, updatedAttendee: Attendee): Promise<CheckInSyncResult> => {
+      if (!cloudConfig.enabled) return 'synced';
+      const syncKey = buildPendingSyncKey(meetingCode, updatedAttendee.id);
       try {
         const spItemId = await runCloudWrite(() =>
           syncUpsertAttendee(cloudConfig, meetingCode, updatedAttendee)
         );
+        if (pendingQueueRef.current.some((q) => q.key === syncKey)) {
+          const nextQueue = await removePendingAttendee(syncKey);
+          updatePendingQueueState(nextQueue);
+        }
         if (spItemId !== undefined && updatedAttendee.spItemId !== spItemId) {
           setMeetings((prev) =>
             prev.map((m) =>
@@ -510,13 +825,36 @@ export default function App() {
           );
         }
         setLastSyncedAt(formatClockNow());
-        return true;
+        return 'synced';
       } catch (err) {
+        if (err instanceof CloudAuthError) {
+          // Preserve signature in IndexedDB so re-authenticating can immediately flush it
+          const nextQueue = await enqueuePendingAttendee(meetingCode, updatedAttendee);
+          updatePendingQueueState(nextQueue);
+          handleCloudAuthFailure(err);
+          notify(
+            `${err.message}（此筆簽到紀錄已暫存於本機，重新驗證後將自動補傳）`,
+            'error'
+          );
+          return 'failed';
+        }
+        if (isRetryableCloudError(err)) {
+          const nextQueue = await enqueuePendingAttendee(meetingCode, updatedAttendee);
+          updatePendingQueueState(nextQueue);
+          return 'queued';
+        }
         handleCloudWriteError(err, '寫入 SharePoint 失敗');
-        return false;
+        return 'failed';
       }
     },
-    [cloudConfig, handleCloudWriteError, runCloudWrite]
+    [
+      cloudConfig,
+      handleCloudAuthFailure,
+      handleCloudWriteError,
+      notify,
+      runCloudWrite,
+      updatePendingQueueState,
+    ]
   );
 
   const handleUpdateMeetingInfo = useCallback(
@@ -655,16 +993,91 @@ export default function App() {
     [cloudConfig, handleCloudWriteError, meetings, notify, runCloudWrite]
   );
 
+  const handleCloneMeetingConfirm = useCallback(
+    (options: CloneMeetingOptions) => {
+      if (!cloneSourceMeeting) return;
+      const now = formatNowTimestamp();
+      const nextInfo: MeetingInfo = {
+        ...cloneSourceMeeting.info,
+        title: options.title,
+        date: options.date,
+        time: options.time,
+      };
+      const sourceRoster = options.includeWalkIns
+        ? cloneSourceMeeting.attendees
+        : cloneSourceMeeting.attendees.filter((a) => !a.isWalkIn);
+
+      const clonedAttendees: Attendee[] = sourceRoster.map((a) => ({
+        id: generateId('att'),
+        name: a.name,
+        unit: a.unit,
+        title: a.title,
+        mealPreference: a.mealPreference,
+        checkedIn: false,
+        status: 'pending',
+      }));
+
+      const clonedRecord: MeetingRecord = {
+        id: generateId('mtg'),
+        info: nextInfo,
+        attendees: clonedAttendees,
+        documents: [],
+        docAccess: {
+          enabled: true,
+          accessEnd: deriveDefaultDocAccessEnd(nextInfo),
+          watermarkEnabled: cloneSourceMeeting.docAccess?.watermarkEnabled ?? true,
+        },
+        status: 'active',
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      writeEpochRef.current += 1;
+      setMeetings((prev) => [clonedRecord, ...prev]);
+      setActiveMeetingId(clonedRecord.id);
+      setActiveTab('setup');
+      setCloneSourceMeeting(null);
+      notify(`已複製建立「${clonedRecord.info.title}」（沿用 ${clonedAttendees.length} 位名單，已清空舊簽名）`);
+
+      if (cloudConfig.enabled) {
+        void (async () => {
+          try {
+            let newSpItemId: number | undefined;
+            await runCloudWrite(async () => {
+              newSpItemId = await syncUpsertMeeting(cloudConfig, clonedRecord);
+              if (clonedAttendees.length > 0) {
+                await syncImportAttendees(cloudConfig, clonedRecord.id, clonedAttendees, 'replace');
+              }
+            });
+            if (newSpItemId !== undefined) {
+              setMeetings((prev) =>
+                prev.map((m) => (m.id === clonedRecord.id ? { ...m, spItemId: newSpItemId } : m))
+              );
+            }
+            setLastSyncedAt(formatClockNow());
+          } catch (err) {
+            handleCloudWriteError(err, '雲端同步複製會議失敗');
+          }
+        })();
+      }
+    },
+    [cloneSourceMeeting, cloudConfig, handleCloudWriteError, notify, runCloudWrite]
+  );
+
   const handleCompleteCheckInForMeeting = useCallback(
     async (
       targetMeeting: MeetingRecord | null,
       attendeeId: string,
-      signatureDataUrl: string
-    ): Promise<boolean> => {
-      if (!targetMeeting) return false;
+      signatureDataUrl: string,
+      proxy?: ProxyCheckInInfo
+    ): Promise<CheckInSyncResult> => {
+      if (!targetMeeting) return 'failed';
       const timestamp = formatNowTimestamp();
       const target = targetMeeting.attendees.find((a) => a.id === attendeeId);
-      if (!target) return false;
+      if (!target) return 'failed';
+
+      const trimmedProxyName = proxy?.proxyName?.trim() || undefined;
+      const trimmedProxyTitle = trimmedProxyName ? proxy?.proxyTitle?.trim() || undefined : undefined;
 
       const updated: Attendee = {
         ...target,
@@ -673,24 +1086,36 @@ export default function App() {
         statusNote: undefined,
         checkedInAt: timestamp,
         signatureDataUrl,
+        proxyName: trimmedProxyName,
+        proxyTitle: trimmedProxyTitle,
       };
 
       mutateMeetingById(targetMeeting.id, (m) => ({
         ...m,
         attendees: m.attendees.map((a) => (a.id === attendeeId ? updated : a)),
       }));
-      const ok = await pushAttendeeToCloud(targetMeeting.id, updated);
-      if (ok) {
-        notify(`${target.name} 已完成簽名報到`);
+      const syncResult = await pushAttendeeToCloud(targetMeeting.id, updated);
+      if (syncResult === 'synced') {
+        notify(
+          trimmedProxyName
+            ? `${trimmedProxyName} 已代理「${target.name}」完成簽名報到`
+            : `${target.name} 已完成簽名報到`
+        );
+      } else if (syncResult === 'queued') {
+        notify(
+          trimmedProxyName
+            ? `${trimmedProxyName} 已代理「${target.name}」簽到（離線暫存，連線恢復後自動補傳）`
+            : `${target.name} 已完成簽到（離線暫存，連線恢復後自動補傳）`
+        );
       }
-      return ok;
+      return syncResult;
     },
     [mutateMeetingById, notify, pushAttendeeToCloud]
   );
 
   const handleCompleteCheckIn = useCallback(
-    (attendeeId: string, signatureDataUrl: string) => {
-      void handleCompleteCheckInForMeeting(activeMeeting, attendeeId, signatureDataUrl);
+    (attendeeId: string, signatureDataUrl: string, proxy?: ProxyCheckInInfo) => {
+      void handleCompleteCheckInForMeeting(activeMeeting, attendeeId, signatureDataUrl, proxy);
     },
     [activeMeeting, handleCompleteCheckInForMeeting]
   );
@@ -709,6 +1134,8 @@ export default function App() {
           note !== undefined ? note : target.status === status ? target.statusNote : undefined,
         checkedInAt: timestamp,
         signatureDataUrl: undefined,
+        proxyName: undefined,
+        proxyTitle: undefined,
       };
 
       mutateActiveMeeting((m) => ({
@@ -757,6 +1184,8 @@ export default function App() {
         statusNote: undefined,
         checkedInAt: undefined,
         signatureDataUrl: undefined,
+        proxyName: undefined,
+        proxyTitle: undefined,
       };
 
       mutateActiveMeeting((m) => ({
@@ -802,7 +1231,7 @@ export default function App() {
 
   const handleImportRoster = useCallback(
     (
-      rows: Array<{ name: string; unit: string; title?: string }>,
+      rows: Array<{ name: string; unit: string; title?: string; mealPreference?: string }>,
       mode: 'replace' | 'append',
       importedMeeting?: Partial<MeetingInfo>
     ) => {
@@ -815,6 +1244,7 @@ export default function App() {
         name: r.name,
         unit: r.unit,
         title: r.title,
+        mealPreference: r.mealPreference,
         checkedIn: false,
         status: 'pending',
       }));
@@ -851,12 +1281,13 @@ export default function App() {
   );
 
   const handleAddAttendee = useCallback(
-    (name: string, unit: string, title?: string) => {
+    (name: string, unit: string, title?: string, mealPreference?: string) => {
       const newPerson: Attendee = {
         id: generateId('att'),
         name,
         unit,
         title,
+        mealPreference,
         checkedIn: false,
         status: 'pending',
       };
@@ -870,7 +1301,10 @@ export default function App() {
   );
 
   const handleUpdateAttendee = useCallback(
-    (id: string, patch: Partial<Pick<Attendee, 'name' | 'unit' | 'title'>>) => {
+    (
+      id: string,
+      patch: Partial<Pick<Attendee, 'name' | 'unit' | 'title' | 'mealPreference'>>
+    ) => {
       const target = activeMeeting.attendees.find((a) => a.id === id);
       if (!target) return;
       const updated: Attendee = { ...target, ...patch };
@@ -887,6 +1321,10 @@ export default function App() {
   const handleDeleteAttendee = useCallback(
     (id: string) => {
       const target = activeMeeting.attendees.find((a) => a.id === id);
+      const syncKey = buildPendingSyncKey(activeMeeting.id, id);
+      if (pendingQueueRef.current.some((q) => q.key === syncKey)) {
+        void removePendingAttendee(syncKey).then(updatePendingQueueState);
+      }
       mutateActiveMeeting((m) => ({
         ...m,
         attendees: m.attendees.filter((a) => a.id !== id),
@@ -901,7 +1339,15 @@ export default function App() {
           });
       }
     },
-    [activeMeeting, cloudConfig, handleCloudWriteError, mutateActiveMeeting, notify, runCloudWrite]
+    [
+      activeMeeting,
+      cloudConfig,
+      handleCloudWriteError,
+      mutateActiveMeeting,
+      notify,
+      runCloudWrite,
+      updatePendingQueueState,
+    ]
   );
 
   const handleUpdateDocAccess = useCallback(
@@ -937,6 +1383,7 @@ export default function App() {
   const handleUploadDocument = useCallback(
     async (file: File) => {
       const buffer = await file.arrayBuffer();
+      const { inspectPdfPageCount } = await import('./components/SecurePdfViewer');
       const pageCount = await inspectPdfPageCount(buffer);
       const docId = generateId('doc');
       const newDoc: MeetingDocument = {
@@ -1054,6 +1501,8 @@ export default function App() {
       statusNote: undefined,
       checkedInAt: undefined,
       signatureDataUrl: undefined,
+      proxyName: undefined,
+      proxyTitle: undefined,
     }));
 
     mutateActiveMeeting((m) => ({
@@ -1093,8 +1542,11 @@ export default function App() {
       setPasscodeModalError(null);
       setOpenCloudAdvanced(false);
       notify('已成功驗證公司通行碼並啟用 SharePoint 雲端同步');
+      if (pendingQueueRef.current.length > 0) {
+        void flushOfflineQueue(nextConfig, true);
+      }
     },
-    [applyRemoteMeetings, notify]
+    [applyRemoteMeetings, flushOfflineQueue, notify]
   );
 
   const handleDisconnectCloud = useCallback(() => {
@@ -1109,6 +1561,7 @@ export default function App() {
   const handleQuickPdfExport = async () => {
     setIsHeaderExporting(true);
     try {
+      const { generateAttendancePDF } = await import('./utils/pdfUtils');
       await generateAttendancePDF(meeting, attendees, stats);
       notify('PDF 簽到冊已產生並下載完成');
     } catch {
@@ -1117,6 +1570,42 @@ export default function App() {
       setIsHeaderExporting(false);
     }
   };
+
+  // Dynamically update document.title for SPA accessibility & multi-tab clarity (WCAG 2.4.2)
+  useEffect(() => {
+    const meetingTitle = (
+      viewMode === 'admin' ? activeMeeting.info.title : lockedMeeting?.info.title
+    )?.trim();
+    const tabLabels: Record<WorkspaceTab, string> = {
+      checkin: '現場簽到',
+      setup: '會議與名單設定',
+      export: '報表預覽與匯出',
+      admin: '後臺管理',
+      cloud: '雲端連線',
+    };
+
+    if (viewMode === 'self_checkin') {
+      document.title = meetingTitle
+        ? `手機自助簽到｜${meetingTitle} — 會簽通`
+        : '手機自助簽到 — 會簽通';
+    } else if (viewMode === 'tablet_kiosk') {
+      document.title = meetingTitle
+        ? `公用平板簽到｜${meetingTitle} — 會簽通`
+        : '公用平板簽到 — 會簽通';
+    } else {
+      const prefix = tabLabels[activeTab];
+      document.title =
+        meetingTitle && activeTab !== 'admin' && activeTab !== 'cloud'
+          ? `${prefix}｜${meetingTitle} — 會簽通`
+          : `${prefix} — 會簽通`;
+    }
+  }, [viewMode, activeTab, activeMeeting.info.title, lockedMeeting?.info.title]);
+
+  const viewFallback = (
+    <div className="flex min-h-[40vh] items-center justify-center p-8 text-xs font-medium text-slate-500">
+      載入介面中…
+    </div>
+  );
 
   const handleExitSpecialMode = useCallback(() => {
     saveSessionMode('admin', null);
@@ -1168,46 +1657,36 @@ export default function App() {
   if (viewMode === 'self_checkin') {
     return (
       <>
-        <SelfCheckInView
-          meeting={lockedMeeting}
-          targetMeetingId={lockedMeetingId ?? activeMeeting.id}
-          cloudEnabled={cloudConfig.enabled}
-          isSyncing={isSyncing}
-          isInitialLoading={isInitialCloudLoading}
-          lastSyncedAt={lastSyncedAt}
-          onCompleteCheckIn={(attendeeId, signatureDataUrl) =>
-            handleCompleteCheckInForMeeting(lockedMeeting, attendeeId, signatureDataUrl)
-          }
-          onAddWalkIn={(name, unit, title) =>
-            handleAddWalkInForMeeting(lockedMeeting, name, unit, title)
-          }
-          onLoadDocumentBytes={(doc) =>
-            handleLoadDocumentBytes(lockedMeeting?.id ?? activeMeeting.id, doc, true)
-          }
-          onManualSync={() => void pullFromCloud(cloudConfig, false)}
-          onOpenPasscodeModal={() => {
-            setPasscodeModalError(null);
-            setShowPasscodeModal(true);
-          }}
-          onExitToAdmin={handleExitSpecialMode}
-        />
-        <SecurePdfViewer
-        open={Boolean(adminPreviewDoc)}
-        doc={adminPreviewDoc}
-        loadBytes={(doc) => handleLoadDocumentBytes(activeMeeting.id, doc, true)}
-        watermarkText={
-          docAccess.watermarkEnabled
-            ? `僅供會議線上閱讀 · 承辦人預覽（${meeting.organizer || '主辦單位'}）· ${meeting.date || ''}`
-            : null
-        }
-        accessAllowed
-        expiresAtMs={null}
-        expiresAtLabel={null}
-        bypassExpiry
-        onClose={() => setAdminPreviewDoc(null)}
-      />
+        <Suspense fallback={viewFallback}>
+          <SelfCheckInView
+            meeting={lockedMeeting}
+            targetMeetingId={lockedMeetingId ?? activeMeeting.id}
+            cloudEnabled={cloudConfig.enabled}
+            isOnline={isOnline}
+            pendingSyncCount={pendingQueue.length}
+            isFlushingQueue={isFlushingQueue}
+            isSyncing={isSyncing}
+            isInitialLoading={isInitialCloudLoading}
+            lastSyncedAt={lastSyncedAt}
+            onCompleteCheckIn={(attendeeId, signatureDataUrl, proxy) =>
+              handleCompleteCheckInForMeeting(lockedMeeting, attendeeId, signatureDataUrl, proxy)
+            }
+            onAddWalkIn={(name, unit, title) =>
+              handleAddWalkInForMeeting(lockedMeeting, name, unit, title)
+            }
+            onLoadDocumentBytes={(doc) =>
+              handleLoadDocumentBytes(lockedMeeting?.id ?? activeMeeting.id, doc, true)
+            }
+            onManualSync={() => void pullFromCloud(cloudConfig, false)}
+            onFlushOfflineQueue={() => void flushOfflineQueue(cloudConfig, true)}
+            onOpenPasscodeModal={() => {
+              setPasscodeModalError(null);
+              setShowPasscodeModal(true);
+            }}
+          />
+        </Suspense>
 
-      {sharedOverlays}
+        {sharedOverlays}
       </>
     );
   }
@@ -1216,62 +1695,55 @@ export default function App() {
   if (viewMode === 'tablet_kiosk') {
     return (
       <>
-        <TabletKioskView
-          meeting={lockedMeeting}
-          targetMeetingId={lockedMeetingId ?? activeMeeting.id}
-          stats={lockedStats}
-          cloudEnabled={cloudConfig.enabled}
-          isSyncing={isSyncing}
-          isInitialLoading={isInitialCloudLoading}
-          lastSyncedAt={lastSyncedAt}
-          onCompleteCheckIn={(attendeeId, signatureDataUrl) =>
-            handleCompleteCheckInForMeeting(lockedMeeting, attendeeId, signatureDataUrl)
-          }
-          onAddWalkIn={(name, unit, title) =>
-            handleAddWalkInForMeeting(lockedMeeting, name, unit, title)
-          }
-          onManualSync={() => void pullFromCloud(cloudConfig, false)}
-          onOpenQrModal={() => setShowQrModal(true)}
-          onOpenPasscodeModal={() => {
-            setPasscodeModalError(null);
-            setShowPasscodeModal(true);
-          }}
-          onExitKiosk={handleExitSpecialMode}
-        />
-
-        {lockedMeeting && (
-          <MeetingQrModal
-            open={showQrModal}
+        <Suspense fallback={viewFallback}>
+          <TabletKioskView
             meeting={lockedMeeting}
-            cloudConfig={cloudConfig}
-            initialMode="self_checkin"
-            hideModeSwitch
-            onClose={() => setShowQrModal(false)}
-            onOpenCloudSettings={() => {
+            targetMeetingId={lockedMeetingId ?? activeMeeting.id}
+            stats={lockedStats}
+            cloudEnabled={cloudConfig.enabled}
+            isOnline={isOnline}
+            pendingSyncCount={pendingQueue.length}
+            isFlushingQueue={isFlushingQueue}
+            isSyncing={isSyncing}
+            isInitialLoading={isInitialCloudLoading}
+            lastSyncedAt={lastSyncedAt}
+            onCompleteCheckIn={(attendeeId, signatureDataUrl, proxy) =>
+              handleCompleteCheckInForMeeting(lockedMeeting, attendeeId, signatureDataUrl, proxy)
+            }
+            onAddWalkIn={(name, unit, title) =>
+              handleAddWalkInForMeeting(lockedMeeting, name, unit, title)
+            }
+            onManualSync={() => void pullFromCloud(cloudConfig, false)}
+            onFlushOfflineQueue={() => void flushOfflineQueue(cloudConfig, true)}
+            onOpenQrModal={() => setShowQrModal(true)}
+            onOpenPasscodeModal={() => {
               setPasscodeModalError(null);
               setShowPasscodeModal(true);
             }}
-            onNotify={notify}
+            exitPasscode={cloudConfig.enabled ? cloudConfig.passcode : undefined}
+            onExitKiosk={handleExitSpecialMode}
           />
+        </Suspense>
+
+        {lockedMeeting && showQrModal && (
+          <Suspense fallback={null}>
+            <MeetingQrModal
+              open={showQrModal}
+              meeting={lockedMeeting}
+              cloudConfig={cloudConfig}
+              initialMode="self_checkin"
+              hideModeSwitch
+              onClose={() => setShowQrModal(false)}
+              onOpenCloudSettings={() => {
+                setPasscodeModalError(null);
+                setShowPasscodeModal(true);
+              }}
+              onNotify={notify}
+            />
+          </Suspense>
         )}
 
-        <SecurePdfViewer
-        open={Boolean(adminPreviewDoc)}
-        doc={adminPreviewDoc}
-        loadBytes={(doc) => handleLoadDocumentBytes(activeMeeting.id, doc, true)}
-        watermarkText={
-          docAccess.watermarkEnabled
-            ? `僅供會議線上閱讀 · 承辦人預覽（${meeting.organizer || '主辦單位'}）· ${meeting.date || ''}`
-            : null
-        }
-        accessAllowed
-        expiresAtMs={null}
-        expiresAtLabel={null}
-        bypassExpiry
-        onClose={() => setAdminPreviewDoc(null)}
-      />
-
-      {sharedOverlays}
+        {sharedOverlays}
       </>
     );
   }
@@ -1286,8 +1758,16 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
+      {/* Keyboard Skip Link (WCAG 2.4.1) */}
+      <a
+        href="#main-content"
+        className="visually-hidden no-print fixed top-2 left-2 z-50 rounded-lg bg-[#1e3a5f] px-4 py-2 text-xs font-semibold text-white shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+      >
+        跳至主要內容
+      </a>
+
       {/* Strict 3-Zone Top Navigation Bar */}
-      <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
+      <header className="no-print safe-top sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
         <div className="mx-auto flex h-16 max-w-[1360px] items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
           {/* Zone 1: Single-line Brand Wordmark */}
           <button
@@ -1299,13 +1779,14 @@ export default function App() {
           </button>
 
           {/* Zone 2: Clean Single-Line Navigation Links */}
-          <nav aria-label="主要功能導覽" className="hidden items-center gap-7 md:flex">
+          <nav aria-label="主要功能" className="hidden items-center gap-7 md:flex">
             {navItems.map((item) => {
               const active = activeTab === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
+                  aria-current={active ? 'page' : undefined}
                   onClick={() => setActiveTab(item.id)}
                   className={`relative py-5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
                     active
@@ -1340,7 +1821,7 @@ export default function App() {
 
         {/* Mobile Tab Switcher (only shown < md) */}
         <nav
-          aria-label="行動版導覽"
+          aria-label="行動版功能"
           className="flex border-t border-slate-100 bg-white px-2 md:hidden"
         >
           {navItems.map((item) => {
@@ -1349,6 +1830,7 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => setActiveTab(item.id)}
                 className={`flex-1 py-2.5 text-center text-xs font-medium transition-colors whitespace-nowrap ${
                   active
@@ -1364,17 +1846,25 @@ export default function App() {
       </header>
 
       {/* Main Workspace Viewport */}
-      <main className="mx-auto w-full max-w-[1360px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto w-full max-w-[1360px] flex-1 px-4 py-6 focus:outline-none sm:px-6 lg:px-8"
+      >
         {activeTab !== 'cloud' && activeTab !== 'admin' && (
           <MeetingSwitcherBar
             meetings={meetings}
             activeMeetingId={activeMeeting.id}
             cloudEnabled={cloudConfig.enabled}
             autoSyncPaused={isEditingTabPaused}
+            isOnline={isOnline}
+            pendingSyncCount={pendingQueue.length}
+            isFlushingQueue={isFlushingQueue}
             isSyncing={isSyncing}
             lastSyncedAt={lastSyncedAt}
             onSelectMeeting={setActiveMeetingId}
             onCreateMeeting={handleCreateMeeting}
+            onCloneMeeting={() => setCloneSourceMeeting(activeMeeting)}
             onDeleteMeeting={handleDeleteMeeting}
             onOpenMeetingQr={() => setShowQrModal(true)}
             onEnterTabletKiosk={() => {
@@ -1383,6 +1873,7 @@ export default function App() {
               setViewMode('tablet_kiosk');
             }}
             onManualSync={() => void pullFromCloud(cloudConfig, false)}
+            onFlushOfflineQueue={() => void flushOfflineQueue(cloudConfig, true)}
             onOpenCloudSettings={() => {
               setPasscodeModalError(null);
               setShowPasscodeModal(true);
@@ -1390,116 +1881,138 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'checkin' && (
-          <CheckInView
-            meeting={meeting}
-            attendees={attendees}
-            documents={documents}
-            docAccess={docAccess}
-            stats={stats}
-            onCompleteCheckIn={handleCompleteCheckIn}
-            onMarkStatus={handleMarkStatus}
-            onUpdateStatusNote={handleUpdateStatusNote}
-            onCancelCheckIn={handleCancelCheckIn}
-            onAddWalkIn={handleAddWalkIn}
-            onUpdateDocAccess={handleUpdateDocAccess}
-            onNavigateToSetup={() => setActiveTab('setup')}
-          />
-        )}
+        <Suspense fallback={viewFallback}>
+          {activeTab === 'checkin' && (
+            <CheckInView
+              meeting={meeting}
+              attendees={attendees}
+              documents={documents}
+              docAccess={docAccess}
+              stats={stats}
+              onCompleteCheckIn={handleCompleteCheckIn}
+              onMarkStatus={handleMarkStatus}
+              onUpdateStatusNote={handleUpdateStatusNote}
+              onCancelCheckIn={handleCancelCheckIn}
+              onAddWalkIn={handleAddWalkIn}
+              onUpdateDocAccess={handleUpdateDocAccess}
+              onNavigateToSetup={() => setActiveTab('setup')}
+            />
+          )}
 
-        {activeTab === 'setup' && (
-          <SetupView
-            meeting={meeting}
-            attendees={attendees}
-            documents={documents}
-            docAccess={docAccess}
-            onUpdateMeeting={handleUpdateMeetingInfo}
-            onImportRoster={handleImportRoster}
-            onAddAttendee={handleAddAttendee}
-            onUpdateAttendee={handleUpdateAttendee}
-            onDeleteAttendee={handleDeleteAttendee}
-            onUploadDocument={handleUploadDocument}
-            onDeleteDocument={handleDeleteDocument}
-            onUpdateDocAccess={handleUpdateDocAccess}
-            onPreviewDocument={setAdminPreviewDoc}
-            onClearAllSignatures={handleClearAllSignatures}
-            onResetSampleData={handleResetSampleData}
-            onNotify={notify}
-          />
-        )}
+          {activeTab === 'setup' && (
+            <SetupView
+              meeting={meeting}
+              attendees={attendees}
+              documents={documents}
+              docAccess={docAccess}
+              onUpdateMeeting={handleUpdateMeetingInfo}
+              onImportRoster={handleImportRoster}
+              onAddAttendee={handleAddAttendee}
+              onUpdateAttendee={handleUpdateAttendee}
+              onDeleteAttendee={handleDeleteAttendee}
+              onUploadDocument={handleUploadDocument}
+              onDeleteDocument={handleDeleteDocument}
+              onUpdateDocAccess={handleUpdateDocAccess}
+              onPreviewDocument={setAdminPreviewDoc}
+              onClearAllSignatures={handleClearAllSignatures}
+              onResetSampleData={handleResetSampleData}
+              onNotify={notify}
+            />
+          )}
 
-        {activeTab === 'export' && (
-          <ReportExportView
-            meeting={meeting}
-            attendees={attendees}
-            stats={stats}
-            onNotify={notify}
-          />
-        )}
+          {activeTab === 'export' && (
+            <ReportExportView
+              meeting={meeting}
+              attendees={attendees}
+              stats={stats}
+              onNotify={notify}
+            />
+          )}
 
-        {activeTab === 'admin' && (
-          <AdminDashboardView
-            meetings={meetings}
-            activeMeetingId={activeMeeting.id}
-            cloudEnabled={cloudConfig.enabled}
-            isSyncing={isSyncing}
-            lastSyncedAt={lastSyncedAt}
-            onOpenMeeting={(id, tab) => {
-              setActiveMeetingId(id);
-              setActiveTab(tab);
-            }}
-            onCreateMeeting={handleCreateMeeting}
-            onToggleArchiveMeeting={handleToggleArchiveMeeting}
-            onDeleteMeeting={handleDeleteMeeting}
-            onManualSync={() => void pullFromCloud(cloudConfig, false)}
-            onNotify={notify}
-          />
-        )}
+          {activeTab === 'admin' && (
+            <AdminDashboardView
+              meetings={meetings}
+              activeMeetingId={activeMeeting.id}
+              cloudEnabled={cloudConfig.enabled}
+              isSyncing={isSyncing}
+              lastSyncedAt={lastSyncedAt}
+              onOpenMeeting={(id, tab) => {
+                setActiveMeetingId(id);
+                setActiveTab(tab);
+              }}
+              onCreateMeeting={handleCreateMeeting}
+              onCloneMeeting={(source) => setCloneSourceMeeting(source)}
+              onToggleArchiveMeeting={handleToggleArchiveMeeting}
+              onDeleteMeeting={handleDeleteMeeting}
+              onManualSync={() => void pullFromCloud(cloudConfig, false)}
+              onNotify={notify}
+            />
+          )}
 
-        {activeTab === 'cloud' && (
-          <CloudSyncView
-            config={cloudConfig}
-            lastSyncedAt={lastSyncedAt}
-            openAdvancedByDefault={openCloudAdvanced}
-            onSaveAndConnect={handleSaveAndConnectCloud}
-            onDisconnect={handleDisconnectCloud}
-            onNotify={notify}
-          />
-        )}
+          {activeTab === 'cloud' && (
+            <CloudSyncView
+              config={cloudConfig}
+              lastSyncedAt={lastSyncedAt}
+              openAdvancedByDefault={openCloudAdvanced}
+              onSaveAndConnect={handleSaveAndConnectCloud}
+              onDisconnect={handleDisconnectCloud}
+              onNotify={notify}
+            />
+          )}
+        </Suspense>
       </main>
 
-      <MeetingQrModal
-        open={showQrModal}
-        meeting={activeMeeting}
-        cloudConfig={cloudConfig}
-        onClose={() => setShowQrModal(false)}
-        onEnterTabletKiosk={() => {
-          saveSessionMode('tablet_kiosk', activeMeeting.id);
-          setLockedMeetingId(activeMeeting.id);
-          setViewMode('tablet_kiosk');
-        }}
-        onOpenCloudSettings={() => {
-          setPasscodeModalError(null);
-          setShowPasscodeModal(true);
-        }}
-        onNotify={notify}
-      />
+      {showQrModal && (
+        <Suspense fallback={null}>
+          <MeetingQrModal
+            open={showQrModal}
+            meeting={activeMeeting}
+            cloudConfig={cloudConfig}
+            onClose={() => setShowQrModal(false)}
+            onEnterTabletKiosk={() => {
+              saveSessionMode('tablet_kiosk', activeMeeting.id);
+              setLockedMeetingId(activeMeeting.id);
+              setViewMode('tablet_kiosk');
+            }}
+            onOpenCloudSettings={() => {
+              setPasscodeModalError(null);
+              setShowPasscodeModal(true);
+            }}
+            onNotify={notify}
+          />
+        </Suspense>
+      )}
 
-      <SecurePdfViewer
-        open={Boolean(adminPreviewDoc)}
-        doc={adminPreviewDoc}
-        loadBytes={(doc) => handleLoadDocumentBytes(activeMeeting.id, doc, true)}
-        watermarkText={
-          docAccess.watermarkEnabled
-            ? `僅供會議線上閱讀 · 承辦人預覽（${meeting.organizer || '主辦單位'}）· ${meeting.date || ''}`
-            : null
-        }
-        accessAllowed
-        expiresAtMs={null}
-        expiresAtLabel={null}
-        bypassExpiry
-        onClose={() => setAdminPreviewDoc(null)}
-      />
+      {adminPreviewDoc && (
+        <Suspense fallback={null}>
+          <SecurePdfViewer
+            open={Boolean(adminPreviewDoc)}
+            doc={adminPreviewDoc}
+            loadBytes={(doc) => handleLoadDocumentBytes(activeMeeting.id, doc, true)}
+            watermarkText={
+              docAccess.watermarkEnabled
+                ? `僅供會議線上閱讀 · 承辦人預覽（${meeting.organizer || '主辦單位'}）· ${meeting.date || ''}`
+                : null
+            }
+            accessAllowed
+            expiresAtMs={null}
+            expiresAtLabel={null}
+            bypassExpiry
+            onClose={() => setAdminPreviewDoc(null)}
+          />
+        </Suspense>
+      )}
+
+      {cloneSourceMeeting && (
+        <Suspense fallback={null}>
+          <CloneMeetingModal
+            open={Boolean(cloneSourceMeeting)}
+            sourceMeeting={cloneSourceMeeting}
+            onCancel={() => setCloneSourceMeeting(null)}
+            onConfirm={handleCloneMeetingConfirm}
+          />
+        </Suspense>
+      )}
 
       {sharedOverlays}
     </div>
