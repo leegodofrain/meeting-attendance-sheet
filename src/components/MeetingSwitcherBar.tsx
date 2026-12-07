@@ -6,6 +6,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 interface MeetingSwitcherBarProps {
   meetings: MeetingRecord[];
   activeMeetingId: string;
+  isAdminMode?: boolean;
   cloudEnabled: boolean;
   autoSyncPaused?: boolean;
   isOnline?: boolean;
@@ -27,6 +28,7 @@ interface MeetingSwitcherBarProps {
 export function MeetingSwitcherBar({
   meetings,
   activeMeetingId,
+  isAdminMode = false,
   cloudEnabled,
   autoSyncPaused = false,
   isOnline = true,
@@ -74,24 +76,28 @@ export function MeetingSwitcherBar({
           ))}
         </select>
 
-        <button
-          type="button"
-          onClick={onCreateMeeting}
-          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
-        >
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          新建會議
-        </button>
+        {isAdminMode && (
+          <>
+            <button
+              type="button"
+              onClick={onCreateMeeting}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              新建會議
+            </button>
 
-        <button
-          type="button"
-          onClick={onCloneMeeting}
-          title="複製目前會議資訊與名單建立新場次"
-          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
-        >
-          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-          複製會議
-        </button>
+            <button
+              type="button"
+              onClick={onCloneMeeting}
+              title="複製目前會議資訊與名單建立新場次"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              複製會議
+            </button>
+          </>
+        )}
 
         <button
           type="button"
@@ -111,7 +117,7 @@ export function MeetingSwitcherBar({
           公用平板模式
         </button>
 
-        {meetings.length > 1 && activeMeeting && (
+        {isAdminMode && meetings.length > 1 && activeMeeting && (
           <button
             type="button"
             onClick={() => setConfirmDelete(true)}
@@ -152,10 +158,17 @@ export function MeetingSwitcherBar({
         )}
         {cloudEnabled ? (
           <>
-            <span className="tabular-nums">
-              {autoSyncPaused ? '編輯中已暫停自動刷新' : 'SharePoint 雲端同步'}
-              {lastSyncedAt ? ` · 更新於 ${lastSyncedAt}` : ''}
-            </span>
+            {isAdminMode ? (
+              <span className="tabular-nums">
+                {autoSyncPaused ? '編輯中已暫停自動刷新' : '已連線'}
+                {lastSyncedAt ? ` · ${lastSyncedAt}` : ''}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 tabular-nums">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+                {lastSyncedAt ? lastSyncedAt : '已同步'}
+              </span>
+            )}
             <button
               type="button"
               onClick={onManualSync}
@@ -166,17 +179,17 @@ export function MeetingSwitcherBar({
                 className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
-              {isSyncing ? '同步中…' : '立即同步'}
+              {isSyncing ? '同步中…' : '同步'}
             </button>
           </>
         ) : (
           <button
             type="button"
             onClick={onOpenCloudSettings}
-            className="inline-flex min-h-[36px] items-center gap-1.5 text-xs font-medium text-slate-500 transition-colors hover:text-[#1e3a5f] whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:border-[#1e3a5f] hover:text-[#1e3a5f] whitespace-nowrap shrink-0"
           >
             <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
-            本機模式 · 輸入公司通行碼連線
+            {isAdminMode ? '本機模式 · 輸入通行碼連線' : '連線雲端'}
           </button>
         )}
       </div>

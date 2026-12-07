@@ -819,9 +819,10 @@ export function TabletKioskView({
           onClose={() => setConfirmExit(false)}
           ariaLabelledBy={exitTitleId}
           ariaDescribedBy={exitDescId}
-          className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl"
+          className="w-full max-w-md"
         >
-          <div className="flex items-start gap-3">
+          <div className="w-full rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div className="flex items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#1e3a5f]/10 text-[#1e3a5f]">
               <Lock className="h-5 w-5" aria-hidden="true" />
             </div>
@@ -899,6 +900,7 @@ export function TabletKioskView({
               </button>
             </div>
           </form>
+          </div>
         </NativeDialog>
       ) : (
         <ConfirmDialog

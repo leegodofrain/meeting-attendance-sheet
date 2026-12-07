@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Cloud, Database, Lock, ShieldCheck } from 'lucide-react';
 import type {
   AppViewMode,
   AttendanceStatus,
@@ -22,6 +22,7 @@ import {
   fetchCloudMeetingDocBytes,
   fetchCloudState,
   getEffectiveReadUrl,
+  getExpectedAdminPasscode,
   hasEffectiveFlowUrls,
   isRetryableCloudError,
   normalizeCloudConfigForSave,
@@ -56,6 +57,7 @@ import {
 } from './utils/docStorage';
 import { MeetingSwitcherBar } from './components/MeetingSwitcherBar';
 import { PasscodeInitModal } from './components/PasscodeInitModal';
+import { AdminUnlockModal } from './components/AdminUnlockModal';
 import type { CloneMeetingOptions } from './components/CloneMeetingModal';
 
 // Code-split views & heavy modals so initial load stays fast on mobile & tablets
@@ -98,6 +100,27 @@ const STORAGE_KEY_V1 = 'huiqiantong_meeting_checkin_v1';
 const CLOUD_CONFIG_KEY = 'huiqiantong_cloud_config_v1';
 const SESSION_MODE_KEY = 'huiqiantong_session_mode_v1';
 const SESSION_CLOUD_CONFIG_KEY = 'huiqiantong_session_cloud_config_v1';
+const SESSION_ADMIN_UNLOCKED_KEY = 'huiqiantong_admin_unlocked_v1';
+
+function loadSessionAdminUnlocked(): boolean {
+  try {
+    return sessionStorage.getItem(SESSION_ADMIN_UNLOCKED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveSessionAdminUnlocked(unlocked: boolean): void {
+  try {
+    if (unlocked) {
+      sessionStorage.setItem(SESSION_ADMIN_UNLOCKED_KEY, '1');
+    } else {
+      sessionStorage.removeItem(SESSION_ADMIN_UNLOCKED_KEY);
+    }
+  } catch {
+    // Ignore sessionStorage errors
+  }
+}
 
 interface StoredV2State {
   meetings: MeetingRecord[];
@@ -333,6 +356,14 @@ export default function App() {
   );
   const [passcodeModalError, setPasscodeModalError] = useState<string | null>(null);
   const [openCloudAdvanced, setOpenCloudAdvanced] = useState(false);
+  const [isAdminMode, setIsAdminMode] = useState<boolean>(() => loadSessionAdminUnlocked());
+  const [adminSubTab, setAdminSubTab] = useState<'records' | 'cloud'>('records');
+  const [showAdminUnlockModal, setShowAdminUnlockModal] = useState(false);
+  const pendingAdminTargetRef = useRef<{
+    tab: WorkspaceTab;
+    subTab?: 'records' | 'cloud';
+    openAdvanced?: boolean;
+  } | null>(null);
   const [showQrModal, setShowQrModal] = useState(false);
   const [adminPreviewDoc, setAdminPreviewDoc] = useState<MeetingDocument | null>(null);
   const [cloneSourceMeeting, setCloneSourceMeeting] = useState<MeetingRecord | null>(null);
@@ -731,7 +762,9 @@ export default function App() {
   );
 
   const isEditingTabPaused =
-    viewMode === 'admin' && (activeTab === 'setup' || activeTab === 'cloud');
+    viewMode === 'admin' &&
+    isAdminMode &&
+    (activeTab === 'setup' || (activeTab === 'admin' && adminSubTab === 'cloud'));
 
   // Auto-flush offline queue & refresh immediately when browser regains network connectivity
   const prevOnlineRef = useRef(isOnline);
@@ -1598,8 +1631,7 @@ export default function App() {
       checkin: '現場簽到',
       setup: '會議與名單設定',
       export: '報表預覽與匯出',
-      admin: '後臺管理',
-      cloud: '雲端連線',
+      admin: adminSubTab === 'cloud' ? '雲端連線設定' : '後臺管理',
       guide: '使用手冊',
     };
 
@@ -1614,11 +1646,11 @@ export default function App() {
     } else {
       const prefix = tabLabels[activeTab];
       document.title =
-        meetingTitle && activeTab !== 'admin' && activeTab !== 'cloud' && activeTab !== 'guide'
+        meetingTitle && activeTab !== 'admin' && activeTab !== 'guide'
           ? `${prefix}｜${meetingTitle} — 會簽通`
           : `${prefix} — 會簽通`;
     }
-  }, [viewMode, activeTab, activeMeeting.info.title, lockedMeeting?.info.title]);
+  }, [viewMode, activeTab, adminSubTab, activeMeeting.info.title, lockedMeeting?.info.title]);
 
   const viewFallback = (
     <div className="flex min-h-[40vh] items-center justify-center p-8 text-xs font-medium text-slate-500">
@@ -1632,6 +1664,58 @@ export default function App() {
     setViewMode('admin');
     setShowQrModal(false);
   }, []);
+
+  const handleRequestAdminAccess = useCallback(
+    (target?: { tab: WorkspaceTab; subTab?: 'records' | 'cloud'; openAdvanced?: boolean }) => {
+      if (isAdminMode) {
+        if (target?.subTab) setAdminSubTab(target.subTab);
+        if (target?.openAdvanced) setOpenCloudAdvanced(true);
+        if (target?.tab) setActiveTab(target.tab);
+        return;
+      }
+      pendingAdminTargetRef.current = target ?? { tab: 'admin', subTab: 'records' };
+      setShowAdminUnlockModal(true);
+    },
+    [isAdminMode]
+  );
+
+  const handleAdminUnlocked = useCallback(
+    (verifiedCloud?: { config: CloudSyncConfig; remoteMeetings: MeetingRecord[] }) => {
+      if (verifiedCloud) {
+        handleSaveAndConnectCloud(verifiedCloud.config, verifiedCloud.remoteMeetings);
+      }
+      saveSessionAdminUnlocked(true);
+      setIsAdminMode(true);
+      setShowAdminUnlockModal(false);
+      const target = pendingAdminTargetRef.current;
+      pendingAdminTargetRef.current = null;
+      if (target?.subTab) setAdminSubTab(target.subTab);
+      if (target?.openAdvanced) setOpenCloudAdvanced(true);
+      if (target?.tab) setActiveTab(target.tab);
+      notify('已解鎖並進入管理模式');
+    },
+    [handleSaveAndConnectCloud, notify]
+  );
+
+  const handleLockAdminMode = useCallback(() => {
+    saveSessionAdminUnlocked(false);
+    setIsAdminMode(false);
+    setAdminSubTab('records');
+    setOpenCloudAdvanced(false);
+    setActiveTab((prev) => (prev === 'guide' ? 'guide' : 'checkin'));
+    notify('已鎖定並返回精簡簽到模式');
+  }, [notify]);
+
+  const handleSafeNavigateTab = useCallback(
+    (tab: WorkspaceTab, subTab?: 'records' | 'cloud') => {
+      if (tab === 'checkin' || tab === 'guide') {
+        setActiveTab(tab);
+        return;
+      }
+      handleRequestAdminAccess({ tab, subTab });
+    },
+    [handleRequestAdminAccess]
+  );
 
   const isInitialCloudLoading = cloudConfig.enabled && !hasCompletedInitialPull;
 
@@ -1650,8 +1734,17 @@ export default function App() {
           setShowPasscodeModal(false);
           setPasscodeModalError(null);
           handleExitSpecialMode();
-          setOpenCloudAdvanced(true);
-          setActiveTab('cloud');
+          handleRequestAdminAccess({ tab: 'admin', subTab: 'cloud', openAdvanced: true });
+        }}
+      />
+
+      <AdminUnlockModal
+        open={showAdminUnlockModal}
+        cloudConfig={cloudConfig}
+        onUnlocked={handleAdminUnlocked}
+        onClose={() => {
+          setShowAdminUnlockModal(false);
+          pendingAdminTargetRef.current = null;
         }}
       />
 
@@ -1739,7 +1832,7 @@ export default function App() {
               setPasscodeModalError(null);
               setShowPasscodeModal(true);
             }}
-            exitPasscode={cloudConfig.enabled ? cloudConfig.passcode : undefined}
+            exitPasscode={getExpectedAdminPasscode(cloudConfig) || undefined}
             onExitKiosk={handleExitSpecialMode}
           />
         </Suspense>
@@ -1767,14 +1860,18 @@ export default function App() {
     );
   }
 
-  const navItems: Array<{ id: WorkspaceTab; label: string }> = [
-    { id: 'checkin', label: '現場簽到' },
-    { id: 'setup', label: '會議與名單設定' },
-    { id: 'export', label: '報表預覽與匯出' },
-    { id: 'admin', label: '後臺管理' },
-    { id: 'cloud', label: '雲端連線' },
-    { id: 'guide', label: '使用手冊' },
-  ];
+  const navItems: Array<{ id: WorkspaceTab; label: string }> = isAdminMode
+    ? [
+        { id: 'checkin', label: '現場簽到' },
+        { id: 'setup', label: '會議與名單設定' },
+        { id: 'export', label: '報表預覽與匯出' },
+        { id: 'admin', label: '後臺管理' },
+        { id: 'guide', label: '使用手冊' },
+      ]
+    : [
+        { id: 'checkin', label: '現場簽到' },
+        { id: 'guide', label: '使用手冊' },
+      ];
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
@@ -1788,15 +1885,26 @@ export default function App() {
 
       {/* Strict 3-Zone Top Navigation Bar */}
       <header className="no-print safe-top sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-        <div className="mx-auto flex h-16 max-w-[1360px] items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
-          {/* Zone 1: Single-line Brand Wordmark */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('checkin')}
-            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1e3a5f]"
-          >
-            會簽通
-          </button>
+        <div className="mx-auto flex h-16 max-w-[1360px] items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
+          {/* Zone 1: Brand Wordmark + Mode Badge */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab('checkin')}
+              className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1e3a5f]"
+            >
+              會簽通
+            </button>
+            <span
+              className={`rounded-md px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${
+                isAdminMode
+                  ? 'bg-[#1e3a5f]/10 text-[#1e3a5f]'
+                  : 'bg-emerald-50 text-emerald-700'
+              }`}
+            >
+              {isAdminMode ? '管理模式' : '簽到模式'}
+            </span>
+          </div>
 
           {/* Zone 2: Clean Single-Line Navigation Links */}
           <nav aria-label="主要功能" className="hidden items-center gap-7 md:flex">
@@ -1826,16 +1934,38 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Single Primary Action CTA */}
-          <div className="shrink-0">
-            <button
-              type="button"
-              onClick={() => void handleQuickPdfExport()}
-              disabled={isHeaderExporting}
-              className="min-h-[38px] rounded-lg bg-[#1e3a5f] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#152a46] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1e3a5f] whitespace-nowrap shrink-0"
-            >
-              {isHeaderExporting ? '產製中…' : '匯出 PDF 簽到冊'}
-            </button>
+          {/* Zone 3: Mode-Appropriate Primary Actions */}
+          <div className="flex items-center gap-2 shrink-0">
+            {isAdminMode ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleQuickPdfExport()}
+                  disabled={isHeaderExporting}
+                  className="min-h-[38px] rounded-lg bg-[#1e3a5f] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#152a46] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1e3a5f] whitespace-nowrap shrink-0"
+                >
+                  {isHeaderExporting ? '產製中…' : '匯出 PDF 簽到冊'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLockAdminMode}
+                  title="鎖定管理功能並返回精簡簽到模式"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap shrink-0"
+                >
+                  <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">返回簽到模式</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleRequestAdminAccess({ tab: 'setup' })}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-[#1e3a5f] hover:text-[#1e3a5f] whitespace-nowrap shrink-0"
+              >
+                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                管理模式
+              </button>
+            )}
           </div>
         </div>
 
@@ -1871,10 +2001,11 @@ export default function App() {
         tabIndex={-1}
         className="mx-auto w-full max-w-[1360px] flex-1 px-4 py-6 focus:outline-none sm:px-6 lg:px-8"
       >
-        {activeTab !== 'cloud' && activeTab !== 'admin' && activeTab !== 'guide' && (
+        {activeTab !== 'admin' && activeTab !== 'guide' && (
           <MeetingSwitcherBar
             meetings={meetings}
             activeMeetingId={activeMeeting.id}
+            isAdminMode={isAdminMode}
             cloudEnabled={cloudConfig.enabled}
             autoSyncPaused={isEditingTabPaused}
             isOnline={isOnline}
@@ -1909,17 +2040,18 @@ export default function App() {
               documents={documents}
               docAccess={docAccess}
               stats={stats}
+              isAdminMode={isAdminMode}
               onCompleteCheckIn={handleCompleteCheckIn}
               onMarkStatus={handleMarkStatus}
               onUpdateStatusNote={handleUpdateStatusNote}
               onCancelCheckIn={handleCancelCheckIn}
               onAddWalkIn={handleAddWalkIn}
               onUpdateDocAccess={handleUpdateDocAccess}
-              onNavigateToSetup={() => setActiveTab('setup')}
+              onNavigateToSetup={() => handleSafeNavigateTab('setup')}
             />
           )}
 
-          {activeTab === 'setup' && (
+          {activeTab === 'setup' && isAdminMode && (
             <SetupView
               meeting={meeting}
               attendees={attendees}
@@ -1940,7 +2072,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'export' && (
+          {activeTab === 'export' && isAdminMode && (
             <ReportExportView
               meeting={meeting}
               attendees={attendees}
@@ -1949,38 +2081,91 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'admin' && (
-            <AdminDashboardView
-              meetings={meetings}
-              activeMeetingId={activeMeeting.id}
-              cloudEnabled={cloudConfig.enabled}
-              isSyncing={isSyncing}
-              lastSyncedAt={lastSyncedAt}
-              onOpenMeeting={(id, tab) => {
-                setActiveMeetingId(id);
-                setActiveTab(tab);
-              }}
-              onCreateMeeting={handleCreateMeeting}
-              onCloneMeeting={(source) => setCloneSourceMeeting(source)}
-              onToggleArchiveMeeting={handleToggleArchiveMeeting}
-              onDeleteMeeting={handleDeleteMeeting}
-              onManualSync={() => void pullFromCloud(cloudConfig, false)}
-              onNotify={notify}
-            />
+          {activeTab === 'admin' && isAdminMode && (
+            <div className="space-y-5">
+              {/* Admin Sub-Tab Switcher: Records vs Cloud Sync Settings */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
+                <div className="flex items-center gap-1.5 rounded-lg bg-slate-100 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setAdminSubTab('records')}
+                    className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      adminSubTab === 'records'
+                        ? 'bg-white text-[#1e3a5f] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Database className="h-3.5 w-3.5" aria-hidden="true" />
+                    全系統會議紀錄
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdminSubTab('cloud')}
+                    className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      adminSubTab === 'cloud'
+                        ? 'bg-white text-[#1e3a5f] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+                    雲端連線設定
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2 text-xs text-slate-500">
+                  <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    管理模式已解鎖
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleLockAdminMode}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap"
+                  >
+                    <Lock className="h-3 w-3" aria-hidden="true" />
+                    立即鎖定
+                  </button>
+                </div>
+              </div>
+
+              {adminSubTab === 'records' ? (
+                <AdminDashboardView
+                  meetings={meetings}
+                  activeMeetingId={activeMeeting.id}
+                  cloudEnabled={cloudConfig.enabled}
+                  isSyncing={isSyncing}
+                  lastSyncedAt={lastSyncedAt}
+                  onOpenMeeting={(id, tab) => {
+                    setActiveMeetingId(id);
+                    setActiveTab(tab);
+                  }}
+                  onCreateMeeting={handleCreateMeeting}
+                  onCloneMeeting={(source) => setCloneSourceMeeting(source)}
+                  onToggleArchiveMeeting={handleToggleArchiveMeeting}
+                  onDeleteMeeting={handleDeleteMeeting}
+                  onManualSync={() => void pullFromCloud(cloudConfig, false)}
+                  onNotify={notify}
+                />
+              ) : (
+                <CloudSyncView
+                  config={cloudConfig}
+                  lastSyncedAt={lastSyncedAt}
+                  openAdvancedByDefault={openCloudAdvanced}
+                  onSaveAndConnect={handleSaveAndConnectCloud}
+                  onDisconnect={handleDisconnectCloud}
+                  onNotify={notify}
+                />
+              )}
+            </div>
           )}
 
-          {activeTab === 'cloud' && (
-            <CloudSyncView
-              config={cloudConfig}
-              lastSyncedAt={lastSyncedAt}
-              openAdvancedByDefault={openCloudAdvanced}
-              onSaveAndConnect={handleSaveAndConnectCloud}
-              onDisconnect={handleDisconnectCloud}
-              onNotify={notify}
+          {activeTab === 'guide' && (
+            <UserGuideView
+              isAdminMode={isAdminMode}
+              onNavigate={handleSafeNavigateTab}
+              onOpenAdminUnlock={() => handleRequestAdminAccess({ tab: 'admin', subTab: 'records' })}
             />
           )}
-
-          {activeTab === 'guide' && <UserGuideView onNavigate={setActiveTab} />}
         </Suspense>
       </main>
 

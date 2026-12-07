@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Archive,
   ArrowRight,
@@ -16,10 +16,13 @@ import {
   HelpCircle,
   KeyRound,
   Lock,
+  PlusSquare,
   Printer,
   QrCode,
   Search,
+  Share,
   ShieldCheck,
+  Smartphone,
   Tablet,
   Upload,
   UserCheck,
@@ -29,8 +32,15 @@ import {
 } from 'lucide-react';
 import type { WorkspaceTab } from '../types/meeting';
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
 interface UserGuideViewProps {
-  onNavigate: (tab: WorkspaceTab) => void;
+  isAdminMode?: boolean;
+  onNavigate: (tab: WorkspaceTab, subTab?: 'records' | 'cloud') => void;
+  onOpenAdminUnlock?: () => void;
 }
 
 type GuideRoleFilter = 'all' | 'organizer' | 'staff' | 'attendee' | 'faq';
@@ -46,6 +56,11 @@ const FAQ_LIST: FaqItem[] = [
     tag: '現場斷網',
     q: '會議室 Wi-Fi 突然斷線怎麼辦？已經簽好的名字會不見嗎？',
     a: '不會遺失！公用平板、管理櫃檯與手機自助三端皆內建「斷網離線暫存補傳（IndexedDB）」。斷線時頁首會亮起琥珀色「目前離線 · 自動暫存」與「待補傳 N 筆」，現場可照常簽名與現場補登；就算不小心重新整理網頁，名單與簽名依然會從本機快取還原。網路一恢復便會自動補傳至 SharePoint。',
+  },
+  {
+    tag: '管理模式',
+    q: '「簽到模式」和「管理模式」有什麼差別？雲端連線設定在哪裡？',
+    a: '為了讓公開頁面最乾淨簡潔，系統預設開啟為「簽到模式」，只保留現場簽到、QR Code、公用平板與使用手冊；若承辦人需要建立／編輯會議、匯入名單、匯出報表或檢視歷史紀錄與雲端連線設定，請點右上角「管理模式」輸入通行碼解鎖（解鎖後即可於「後臺管理 → 雲端連線設定」調整連線參數，關閉分頁將自動重新鎖定）。',
   },
   {
     tag: '首次連線',
@@ -94,8 +109,38 @@ const FAQ_LIST: FaqItem[] = [
   },
 ];
 
-export function UserGuideView({ onNavigate }: UserGuideViewProps) {
+export function UserGuideView({
+  isAdminMode = false,
+  onNavigate,
+  onOpenAdminUnlock,
+}: UserGuideViewProps) {
   const [roleFilter, setRoleFilter] = useState<GuideRoleFilter>('all');
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [isInstalledStandalone, setIsInstalledStandalone] = useState(false);
+
+  useEffect(() => {
+    const standalone =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+    setIsInstalledStandalone(standalone);
+
+    const handleBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+    return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+  }, []);
+
+  const handleInstallApp = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice;
+    if (choice.outcome === 'accepted') {
+      setInstallPrompt(null);
+      setIsInstalledStandalone(true);
+    }
+  };
 
   const showSection = (roles: GuideRoleFilter[]) =>
     roleFilter === 'all' || roles.includes(roleFilter);
@@ -138,10 +183,10 @@ export function UserGuideView({ onNavigate }: UserGuideViewProps) {
               </button>
               <button
                 type="button"
-                onClick={() => onNavigate('setup')}
+                onClick={() => (isAdminMode ? onNavigate('setup') : onOpenAdminUnlock?.())}
                 className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-white/20 whitespace-nowrap"
               >
-                前往設定會議
+                {isAdminMode ? '前往設定會議' : '解鎖管理模式'}
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
@@ -317,10 +362,10 @@ export function UserGuideView({ onNavigate }: UserGuideViewProps) {
             </div>
             <button
               type="button"
-              onClick={() => onNavigate('cloud')}
+              onClick={() => onNavigate('admin', 'cloud')}
               className="no-print inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#1e3a5f] hover:bg-slate-50"
             >
-              前往雲端連線頁
+              前往後臺管理 → 雲端連線
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
@@ -344,9 +389,9 @@ export function UserGuideView({ onNavigate }: UserGuideViewProps) {
                   2
                 </span>
                 <div>
-                  <p className="font-semibold text-slate-900">驗證成功自動記憶，多台平板可一秒配對</p>
+                  <p className="font-semibold text-slate-900">預設為極簡「簽到模式」，承辦功能收於「管理模式」</p>
                   <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
-                    通過後本機瀏覽器會自動記住連線狀態；若現場有多台工作平板，可在「<strong>雲端連線</strong>」頁面複製「平板快速連線網址」傳給同事點開即連。
+                    一般開啟網頁即進入乾淨的「<strong>簽到模式</strong>」；若需建會議、匯入名單、看報表或調整「<strong>後臺管理 → 雲端連線設定</strong>」，請點右上角「<strong>管理模式</strong>」輸入通行碼解鎖，用完可隨時點「返回簽到模式」鎖定。
                   </p>
                 </div>
               </li>
@@ -999,6 +1044,119 @@ export function UserGuideView({ onNavigate }: UserGuideViewProps) {
         </section>
       )}
 
+      {/* Install as iOS / iPadOS / Android Home Screen App (PWA) */}
+      {showSection(['organizer', 'staff', 'attendee']) && (
+        <section className="print-avoid-break rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+            <div className="flex items-center gap-3">
+              <img
+                src="./icons/icon-192.png"
+                alt="會簽通 App 圖示"
+                className="h-11 w-11 shrink-0 rounded-2xl border border-slate-200 shadow-xs"
+              />
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  將「會簽通」加入主畫面（存成手機／iPad 桌面 App）
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  免去 App Store 下載！存到桌面後即享全螢幕無網址列體驗，且支援斷網從桌面直接啟動
+                </p>
+              </div>
+            </div>
+
+            {isInstalledStandalone ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                目前已以桌面 App 模式開啟
+              </span>
+            ) : installPrompt ? (
+              <button
+                type="button"
+                onClick={() => void handleInstallApp()}
+                className="no-print inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1e3a5f] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#152a46] whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                一鍵安裝會簽通 App
+              </button>
+            ) : null}
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+            {/* iPhone / iPad Safari Guide */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <p className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                <Smartphone className="h-4 w-4 text-[#1e3a5f]" aria-hidden="true" />
+                iPhone / iPad（使用 Safari 瀏覽器）
+              </p>
+              <ol className="mt-2.5 space-y-2 text-xs leading-relaxed text-slate-600">
+                <li className="flex items-start gap-2">
+                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1e3a5f] font-mono text-[10px] font-bold text-white">
+                    1
+                  </span>
+                  <span>
+                    以 <strong>Safari</strong> 開啟會簽通網址，點擊工具列的「
+                    <Share className="mx-0.5 inline h-3.5 w-3.5 text-[#1e3a5f]" aria-hidden="true" />
+                    <strong>分享</strong>」圖示。
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1e3a5f] font-mono text-[10px] font-bold text-white">
+                    2
+                  </span>
+                  <span>
+                    向上滑動選單，點選「
+                    <PlusSquare className="mx-0.5 inline h-3.5 w-3.5 text-[#1e3a5f]" aria-hidden="true" />
+                    <strong>加入主畫面</strong>」。
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#1e3a5f] font-mono text-[10px] font-bold text-white">
+                    3
+                  </span>
+                  <span>
+                    確認名稱為「<strong>會簽通</strong>」並開啟「<strong>打開為網頁 App</strong>」開關後按右上角「<strong>新增</strong>」，桌面即出現專屬全螢幕 App 圖示！
+                  </span>
+                </li>
+              </ol>
+            </div>
+
+            {/* Android / Windows Guide */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <p className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                <Tablet className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                Android 平板／手機 & Windows（Chrome / Edge）
+              </p>
+              <ol className="mt-2.5 space-y-2 text-xs leading-relaxed text-slate-600">
+                <li className="flex items-start gap-2">
+                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-700 font-mono text-[10px] font-bold text-white">
+                    1
+                  </span>
+                  <span>
+                    以 <strong>Chrome</strong> 或 <strong>Edge</strong> 開啟會簽通網址。
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-700 font-mono text-[10px] font-bold text-white">
+                    2
+                  </span>
+                  <span>
+                    點選瀏覽器右上角選單（⋮）→「<strong>安裝應用程式</strong>」或「<strong>加到主畫面</strong>」（若上方出現藍色安裝按鈕亦可直接一鍵安裝）。
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-700 font-mono text-[10px] font-bold text-white">
+                    3
+                  </span>
+                  <span>
+                    報到處公用平板加入桌面後，點開即為全螢幕獨立 App，且搭配離線快取就算會場 Wi-Fi 斷線也能順利啟動！
+                  </span>
+                </li>
+              </ol>
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* FAQ Accordion Section (Native <details>/<summary>) */}
       {showSection(['faq', 'organizer', 'staff', 'attendee']) && (
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
@@ -1047,16 +1205,16 @@ export function UserGuideView({ onNavigate }: UserGuideViewProps) {
             <div className="flex items-center gap-2">
               <Cloud className="h-4 w-4 text-[#1e3a5f]" aria-hidden="true" />
               <span>
-                需要系統管理員查看 SharePoint 清單欄位或 Power Automate 建置指引？請前往「<strong>雲端連線</strong>」頁面下方查看 4 分頁建置指南。
+                需要系統管理員查看 SharePoint 清單欄位或 Power Automate 建置指引？請解鎖管理模式後，前往「<strong>後臺管理 → 雲端連線設定</strong>」查看 4 分頁建置指南。
               </span>
             </div>
             <button
               type="button"
-              onClick={() => onNavigate('cloud')}
+              onClick={() => onNavigate('admin', 'cloud')}
               className="no-print inline-flex items-center gap-1 font-semibold text-[#1e3a5f] hover:underline whitespace-nowrap"
             >
               <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-              查看雲端建置指南
+              前往後臺雲端設定
             </button>
           </div>
         </section>

@@ -1,0 +1,33 @@
+{
+  "name": "會簽通 — 會議手寫簽到系統",
+  "short_name": "會簽通",
+  "description": "專為會議與活動打造的數位手寫簽到與會中文件閱讀系統，支援手機自助簽到、公用平板模式、離線暫存補傳與 PDF／Excel 歸檔。",
+  "lang": "zh-Hant",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#1e3a5f",
+  "background_color": "#f8fafc",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

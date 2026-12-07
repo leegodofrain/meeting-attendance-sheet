@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#244775" />
+      <stop offset="100%" stop-color="#142945" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)" />
+  <!-- Crisp White Attendance Card -->
+  <rect x="96" y="88" width="288" height="336" rx="34" fill="#ffffff" />
+  <!-- Header lines -->
+  <rect x="136" y="138" width="144" height="22" rx="11" fill="#1e3a5f" />
+  <rect x="136" y="180" width="208" height="14" rx="7" fill="#cbd5e1" />
+  <rect x="136" y="212" width="168" height="14" rx="7" fill="#e2e8f0" />
+  <!-- Signature Box -->
+  <rect x="136" y="254" width="208" height="122" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="6" />
+  <!-- Handwritten Signature Stroke -->
+  <path
+    d="M 164 330 Q 192 280 218 320 T 274 306 T 318 324"
+    fill="none"
+    stroke="#1e3a5f"
+    stroke-width="14"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Emerald Check Badge -->
+  <circle cx="380" cy="368" r="68" fill="#059669" stroke="#ffffff" stroke-width="14" />
+  <path
+    d="M 350 368 L 372 390 L 414 344"
+    fill="none"
+    stroke="#ffffff"
+    stroke-width="16"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

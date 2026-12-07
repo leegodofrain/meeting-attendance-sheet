@@ -40,40 +40,42 @@
 }
 
 /* Native <dialog> modal scroll containment & backdrop (Modern Web Guidance) */
-dialog.app-dialog {
-  margin: auto;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  max-width: calc(100vw - 2rem);
-  max-height: calc(100dvh - 2rem);
-  overflow: visible;
-}
+@layer components {
+  dialog.app-dialog {
+    margin: auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    max-width: calc(100vw - 2rem);
+    max-height: calc(100dvh - 2rem);
+    overflow: visible;
+  }
 
-dialog.app-dialog.app-dialog--fullscreen {
-  margin: 0;
-  width: 100vw;
-  height: 100dvh;
-  max-width: 100vw;
-  max-height: 100dvh;
-  overflow: hidden;
-}
+  dialog.app-dialog.app-dialog--fullscreen {
+    margin: 0;
+    width: 100vw;
+    height: 100dvh;
+    max-width: 100vw;
+    max-height: 100dvh;
+    overflow: hidden;
+  }
 
-dialog:modal {
-  overscroll-behavior: contain;
-}
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
 
-dialog::backdrop {
-  overflow: hidden;
-  overscroll-behavior: contain;
-  background: rgb(15 23 42 / 0.5);
-  backdrop-filter: blur(2px);
-}
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background: rgb(15 23 42 / 0.55);
+    backdrop-filter: blur(2px);
+  }
 
-dialog.app-dialog--fullscreen::backdrop {
-  background: rgb(15 23 42 / 0.96);
-  backdrop-filter: none;
+  dialog.app-dialog--fullscreen::backdrop {
+    background: rgb(15 23 42 / 0.96);
+    backdrop-filter: none;
+  }
 }
 
 /* Accessible visually-hidden utility (reveals on focus for skip links) */

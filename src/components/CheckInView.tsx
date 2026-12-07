@@ -38,6 +38,7 @@ interface CheckInViewProps {
   documents: MeetingDocument[];
   docAccess: MeetingDocAccessPolicy;
   stats: AttendanceStats;
+  isAdminMode?: boolean;
   onCompleteCheckIn: (
     attendeeId: string,
     signatureDataUrl: string,
@@ -64,6 +65,7 @@ export function CheckInView({
   documents,
   docAccess,
   stats,
+  isAdminMode = false,
   onCompleteCheckIn,
   onMarkStatus,
   onUpdateStatusNote,
@@ -353,34 +355,36 @@ export function CheckInView({
                 </span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                {isActive ? (
-                  <>
+              {isAdminMode && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {isActive ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={extend30Min}
+                        className="min-h-[30px] rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                      >
+                        延長 30 分鐘
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateDocAccess({ ...docAccess, enabled: false })}
+                        className="min-h-[30px] rounded-md border border-red-200 bg-white px-2.5 py-1 text-[11px] font-medium text-red-700 hover:bg-red-50 whitespace-nowrap"
+                      >
+                        立即關閉文件存取
+                      </button>
+                    </>
+                  ) : (
                     <button
                       type="button"
                       onClick={extend30Min}
-                      className="min-h-[30px] rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                      className="min-h-[30px] rounded-md bg-[#1e3a5f] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#152a46] whitespace-nowrap"
                     >
-                      延長 30 分鐘
+                      重新開放（+30 分鐘）
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onUpdateDocAccess({ ...docAccess, enabled: false })}
-                      className="min-h-[30px] rounded-md border border-red-200 bg-white px-2.5 py-1 text-[11px] font-medium text-red-700 hover:bg-red-50 whitespace-nowrap"
-                    >
-                      立即關閉文件存取
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={extend30Min}
-                    className="min-h-[30px] rounded-md bg-[#1e3a5f] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#152a46] whitespace-nowrap"
-                  >
-                    重新開放（+30 分鐘）
-                  </button>
-                )}
-              </div>
+                  )}
+                </div>
+              )}
             </div>
           );
         })()}
@@ -516,15 +520,19 @@ export function CheckInView({
               <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
                 <p className="text-sm font-medium text-slate-900">尚未匯入任何與會人員</p>
                 <p className="mt-1 text-xs text-slate-500">
-                  請先前往設定頁面匯入 Excel / CSV 名單，或點擊上方「現場補登」新增。
+                  {isAdminMode
+                    ? '請先前往設定頁面匯入 Excel / CSV 名單，或點擊上方「現場補登」新增。'
+                    : '請洽承辦人進入管理模式匯入名單，或點擊上方「現場補登」直接新增與會人員。'}
                 </p>
-                <button
-                  type="button"
-                  onClick={onNavigateToSetup}
-                  className="mt-4 min-h-[40px] rounded-lg bg-[#1e3a5f] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#152a46] whitespace-nowrap shrink-0"
-                >
-                  前往匯入名單
-                </button>
+                {isAdminMode && (
+                  <button
+                    type="button"
+                    onClick={onNavigateToSetup}
+                    className="mt-4 min-h-[40px] rounded-lg bg-[#1e3a5f] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#152a46] whitespace-nowrap shrink-0"
+                  >
+                    前往匯入名單
+                  </button>
+                )}
               </div>
             ) : filteredAttendees.length === 0 ? (
               <div className="px-6 py-14 text-center">

@@ -1,6 +1,6 @@
 # 產品需求規格書（PRD）— 會簽通（會議手寫簽到系統）
 
-> **文件版本**：v2.9（新增網頁版圖文並茂「使用者說明手冊」分頁與手機／平板即時操作導引彈窗）  
+> **文件版本**：v2.11（支援 iOS／iPadOS／Android 桌面 PWA App 化與零依賴離線外殼 Service Worker、修正彈窗圖層樣式）  
 > **最後更新日期**：2026-12-08  
 > **產品名稱**：會簽通 — 會議手寫簽到系統（Meeting Attendance Sheet）  
 > **專案代號**：`meeting-attendance-sheet`
@@ -100,7 +100,8 @@ flowchart LR
 | `src/data/sampleData.ts` | 預設示範會議資訊、12 位與會者名單與 3 組程式繪製示範手寫簽名，供初次本機模式體驗。 |
 | `src/utils/docStorage.ts` | 本機 `IndexedDB`（`huiqiantong_docs_db`）PDF 二進位檔案暫存、Base64 轉換、檔案大小格式化、預設截止時間推算與存取權限即時判定工具。 |
 | `src/components/SecurePdfViewer.tsx` | 純 Canvas 防下載 PDF 線上閱讀器（`pdfjs-dist` 渲染、畫布直繪防外流浮水印、禁用右鍵／選取／列印／`Ctrl+S`/`Ctrl+P`、每秒到期檢查並自動清空畫布）。 |
-| `src/components/PasscodeInitModal.tsx` | 初始化公司通行碼驗證彈窗（支援密碼顯隱、缺少預設網址警示、暫以本機模式使用與跳轉進階設定）。 |
+| `src/components/PasscodeInitModal.tsx` | 初始化公司通行碼驗證彈窗（支援密碼顯隱、缺少預設網址警示、暫以本機模式使用與跳轉後臺進階設定）。 |
+| `src/components/AdminUnlockModal.tsx` | 管理模式解鎖對話框（優先驗證 `VITE_ADMIN_PASSCODE`，未設定時自動沿用公司通行碼，解鎖狀態僅存於當次分頁 `sessionStorage`）。 |
 | `src/components/MeetingSwitcherBar.tsx` | 頂部會議切換列（切換會議、新建會議、刪除會議、開啟會議 QR Code、切換公用平板模式、雲端同步狀態與快速連線按鈕）。 |
 | `src/components/CheckInView.tsx` | 管理／櫃檯端現場簽到工作區（5 欄 KPI 統計、左側名單篩選搜尋與補登、右側手寫簽名與請假／未到狀態切換）。 |
 | `src/components/SignaturePad.tsx` | 可重用高 DPI 手寫簽名元件（Pointer Events、筆畫速度感應、墨色／筆觸控制、復原／清除、自動裁切與 `<20KB` PNG 匯出）。 |
@@ -147,16 +148,15 @@ flowchart TD
   AutoPull -- "HTTP 200" --> Ready["套用遠端資料並啟動定時輪詢"]
 ```
 
-### 4.2 三大檢視模式比較
+### 4.2 四大操作模式比較（簽到模式 vs 管理模式 vs 手機自簽 vs 公用平板）
 
-| 維度 | 管理／櫃檯模式（`admin`） | 手機掃碼自助模式（`self_checkin`） | 公用平板模式（`tablet_kiosk`） |
-| --- | --- | --- | --- |
-| 進入方式 | 直接開啟網址或 `#connect=` | 掃描會議手機 QR Code（`#checkin=`） | 點擊「公用平板模式」或掃描平板 QR Code（`#kiosk=`） |
-| 會議範圍 | 可自由切換、新建、刪除所有會議 | 鎖定單一場次（`lockedMeetingId`） | 鎖定單一場次（`lockedMeetingId`） |
-| 版面配置 | 頂部 3 區導覽列 ＋ 會議切換列 ＋ 4 分頁 | 單欄手機卡片（`max-w-lg`），步驟式引導 | 全螢幕簡化頁首 ＋ 左名單右簽名雙欄觸控版面 |
-| 名單狀態操作 | 簽名報到、請假、未到、取消報到、編輯事由 | 僅限簽名報到、檢視已報到簽名、現場補登 | 僅限簽名報到、檢視已報到簽名、現場補登 |
-| 簽到後行為 | 顯示已歸檔簽名與「下一位待報到」按鈕 | 切換至「簽到成功！」專屬回執畫面 | 顯示 3 秒「○○○ 已完成簽到！」並自動歸零待命 |
-| 重新整理保持模式 | 保持 `admin` | 透過 `sessionStorage` 保持 `self_checkin` | 透過 `sessionStorage` 保持 `tablet_kiosk` |
+| 維度 | 公開簽到模式（預設） | 管理模式（通行碼解鎖） | 手機掃碼自助模式（`self_checkin`） | 公用平板模式（`tablet_kiosk`） |
+| --- | --- | --- | --- | --- |
+| 進入方式 | 直接開啟主網址（預設） | 點右上角「🔒 管理模式」驗證通行碼（`VITE_ADMIN_PASSCODE` 或公司通行碼） | 掃描會議手機 QR Code（`#checkin=`） | 點擊「公用平板模式」或掃描平板 QR Code（`#kiosk=`） |
+| 會議範圍 | 切換啟用中之會議（不可新建／複製／刪除） | 完整管理所有會議（含封存與歷史紀錄） | 鎖定單一場次（`lockedMeetingId`） | 鎖定單一場次（`lockedMeetingId`） |
+| 版面配置 | 極簡導覽列（`現場簽到`、`使用手冊`、`🔒 管理模式`）＋ 5 欄 KPI 與櫃檯簽到 | 完整 5 分頁（`現場簽到`、`會議與名單設定`、`報表預覽與匯出`、`後臺管理（含雲端連線設定）`、`使用手冊`）＋ `匯出 PDF` ＋ `返回簽到模式` | 單欄手機卡片（`max-w-lg`），步驟式引導 | 全螢幕簡化頁首 ＋ 左名單右簽名雙欄觸控版面 |
+| 名單狀態操作 | 簽名報到、代理出席、請假、未到、現場補登（隱藏文件開關與名單設定） | 全部報到、管理設定、文件存取控管、匯出與雲端連線設定 | 僅限簽名報到、代理出席、檢視已報到簽名、現場補登 | 僅限簽名報到、代理出席、檢視已報到簽名、現場補登 |
+| 重新整理保持模式 | 保持公開簽到模式 | `sessionStorage`（`huiqiantong_admin_unlocked_v1`），關閉分頁自動重新鎖定 | `sessionStorage` 保持 `self_checkin` | `sessionStorage` 保持 `tablet_kiosk`，退出須驗證管理通行碼 |
 
 ---
 
@@ -334,8 +334,12 @@ flowchart TD
    - **先補傳再拉取（Flush-Before-Pull）與疊加保護**：網路恢復（`online` 事件）、每 10 秒背景重試或手動點「立即同步」／「待補傳 N 筆」時，皆依 FIFO 順序補傳至 SharePoint；拉取遠端資料前必先嘗試補傳，且 `applyRemoteMeetings` 恆透過 `overlayPendingQueueOnMeetings()` 疊加未補傳紀錄，絕不被舊資料覆蓋。
    - **三端即時狀態回饋**：離線時頁首顯示琥珀色「目前離線 · 自動暫存」徽章與「待補傳 N 筆」一鍵補傳按鈕；公用平板簽名完成 3 秒畫面與手機成功回執皆明確告知「已暫存於本機，恢復連線後自動補傳」；公用平板退出時若仍有待補傳紀錄，確認視窗會主動提醒。
 
-### FR-11：後臺管理 — 全系統會議紀錄與使用統計（`AdminDashboardView`）
-1. **入口與權限**：位於頂部導覽列「**後臺管理**」（`admin` 分頁），通過公司通行碼進入管理介面即可檢視；手機自助模式與公用平板模式完全隔離不可見。
+### FR-11：後臺管理（全系統會議紀錄 ＋ 雲端連線設定，須通行碼解鎖）
+1. **模式隔離與通行碼鎖（`AdminUnlockModal`）**：
+   - 公開主頁面預設為極簡「**簽到模式**」，隱藏所有設定、報表匯出、後臺管理與雲端設定入口。
+   - 點擊右上角「**🔒 管理模式**」彈出原生 `<dialog>` 驗證視窗：若已配置環境變數 `VITE_ADMIN_PASSCODE`（`.env` / GitHub Secrets），驗證此獨立管理密碼；未配置時自動沿用公司通行碼（若尚未連線雲端則即時向 Read Flow 驗證）。
+   - 解鎖狀態僅存於該分頁之 `sessionStorage`（`huiqiantong_admin_unlocked_v1`），關閉分頁自動重新鎖定，並隨時可點擊頂部「**返回簽到模式**」或後臺「**立即鎖定**」一鍵鎖回。
+   - 解鎖後進入「**後臺管理**」可切換雙子分頁：「**全系統會議紀錄**」與「**雲端連線設定**」（原頂部獨立之「雲端連線」分頁已收斂至此）。
 2. **全系統 5 欄 KPI 總覽**：跨全部會議（含啟用與已封存）即時彙總「累計總會議場次（啟用／封存數）」、「累計應到人次」、「累計實到人次」、「整體平均出席率」與「累計線上會議文件數」。
 3. **歷史會議查詢與排序**：
    - 支援關鍵字搜尋（會議名稱、主辦單位、主持人、地點、會議代碼）。
@@ -415,6 +419,7 @@ export interface CloudSyncConfig {
 | `localStorage` | `huiqiantong_cloud_config_v1` | 儲存 `CloudSyncConfig`（啟用狀態、通行碼、輪詢頻率與選填自訂 URL 覆寫）。 |
 | `sessionStorage` | `huiqiantong_session_mode_v1` | 紀錄當前分頁鎖定模式 `{ mode: 'self_checkin' \| 'tablet_kiosk', meetingId }`，防止重新整理跳回管理介面。 |
 | `sessionStorage` | `huiqiantong_session_cloud_config_v1` | 隔離儲存手機掃碼（`#checkin=`）與公用平板（`#kiosk=`）取得之當次工作階段雲端連線設定，不寫入 `localStorage`，關閉分頁即清除。 |
+| `sessionStorage` | `huiqiantong_admin_unlocked_v1` | 紀錄當前分頁是否已通過管理通行碼解鎖「管理模式」（`'1'`），關閉分頁即自動重新鎖定回到公開簽到模式。 |
 | `sessionStorage` | `huiqiantong_self_identity_v1` | 紀錄手機自助模式已驗證簽到之與會者身分 `{ meetingId, attendeeId, name, unit }`，用於解鎖會議文件與浮水印顯示。 |
 | `IndexedDB` | `huiqiantong_docs_db` (`pdf_files`) | 儲存本機模式與上傳快取之 PDF 文件二進位內容（`ArrayBuffer`），以 `docId` 為鍵，刪除文件或會議時同步清理。 |
 | `IndexedDB` | `huiqiantong_offline_db` (`pending_attendees` / `cloud_snapshot`) | `pending_attendees` 儲存斷網待補傳之簽到／補登紀錄（鍵 `${meetingCode}::${attendee.id}` 自動去重，含簽名 PNG）；`cloud_snapshot` 快取最新雲端會議清單供斷網重整時還原。 |
@@ -530,7 +535,7 @@ export interface CloudSyncConfig {
 - **大名單支援**：建置指南明確建議 SharePoint `Get items` 開啟分頁上限 `5000` 筆，可同時承載數十場會議與數千筆報到紀錄。
 
 ### 8.3 響應式、觸控與無障礙設計
-- **響應式與安全區適配**：支援手機直式（`self_checkin` 單欄）、平板橫／直式（`tablet_kiosk` 與 `CheckInView` 雙欄）與桌面寬螢幕（最大寬度 `1360px` / `1400px`）；透過 `viewport-fit=cover`、`env(safe-area-inset-*)` 與 `scroll-padding-top` 避免瀏海、底部手勢列與吸頂導覽列遮擋內容或焦點。
+- **響應式、PWA 桌面 App 化與安全區適配**：支援手機直式（`self_checkin` 單欄）、平板橫／直式（`tablet_kiosk` 與 `CheckInView` 雙欄）與桌面寬螢幕（最大寬度 `1360px` / `1400px`）；配置 `manifest.webmanifest`（`display: "standalone"`）、`apple-mobile-web-app-capable`、180/192/512px 專屬圖示與零依賴 Service Worker（`sw.js`），支援 iPhone/iPad Safari「加入主畫面」及 Android/Chrome 安裝為全螢幕獨立 App 並離線啟動外殼；透過 `viewport-fit=cover`、`env(safe-area-inset-*)` 與 `scroll-padding-top` 避免瀏海、底部手勢列與吸頂導覽列遮擋內容或焦點。
 - **原生對話框與防捲動穿透**：全部 5 個彈窗採用原生 `<dialog>` 搭配 `showModal()`，以 `overscroll-behavior: contain` 防止背景穿透捲動，無需手動實作焦點鎖，並自動歸還焦點。
 - **觸控與排版最佳化**：所有主要按鈕與清單項目符合 `min-h-[38px]` 至 `min-h-[72px]` 觸控目標高度，簽名區禁止觸控滾動干擾（`touch-action: none`）；標題套用 `text-wrap: balance`、內文套用 `text-wrap: pretty` 並支援 `prefers-reduced-motion`。
 - **無障礙與安全標頭**：提供鍵盤「跳至主要內容」Skip Link、隨分頁與會議切換自動更新 `document.title`、導覽列 `aria-current="page"`、表格 `<th scope="col">` 與鍵盤可捲動區；`index.html` 配置 `strict-origin-when-cross-origin` Referrer 政策與外部字型 `referrerpolicy="no-referrer"`。
@@ -569,4 +574,3 @@ export interface CloudSyncConfig {
 - **進階防代簽／防誤簽機制**：可選開啟「手機簽到前驗證工號／手機末三碼」或「同一手機裝置限簽一次」防呆選項。
 - **第二階段前後端雙層權限分離（Power Automate 升級）**：將管理員通行碼與每場會議獨立簽到權杖（`MeetingToken`）分離，並於 Read Flow 針對手機／平板端只回傳單場名單，進一步落實伺服器端個資最小化。
 - **會議層級 Read Flow 篩選**：當年度累積超過數百場會議時，於 Read Flow 支援傳入可選 `meetingCode` 參數，讓手機掃碼只下載該場會議名單以進一步提升載入速度。
-- **完整 PWA 離線外殼快取（Service Worker）**：目前已完成斷網期間簽到紀錄 IndexedDB 暫存補傳與名單快取；未來可進一步加入 Service Worker，讓完全無網路時也能全新開啟網頁外殼。

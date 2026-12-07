@@ -75,6 +75,109 @@ export default defineConfig(() => {
           ];
         },
       },
+      // Generate a lightweight, zero-dependency PWA Service Worker for offline Home Screen launch
+      {
+        name: 'generate-pwa-service-worker',
+        apply: 'build',
+        closeBundle(error?: Error): void {
+          if (error) return;
+          const distDir = path.resolve(__dirname, 'dist');
+          const assetsDir = path.resolve(distDir, 'assets');
+          if (!fs.existsSync(distDir)) return;
+
+          const coreAssets: string[] = [
+            './',
+            './index.html',
+            './manifest.webmanifest',
+            './icons/apple-touch-icon.png',
+            './icons/icon-192.png',
+            './icons/icon-512.png',
+            './icons/icon.svg',
+          ];
+
+          if (fs.existsSync(assetsDir)) {
+            const files = fs.readdirSync(assetsDir);
+            for (const file of files) {
+              // Precache core entry JS/CSS + main check-in/kiosk chunks for instant offline boot
+              if (
+                /^index-[^.]+\.(js|css)$/.test(file) ||
+                /^(CheckInView|TabletKioskView|SelfCheckInView|SignaturePad)-[^.]+\.js$/.test(file)
+              ) {
+                coreAssets.push(`./assets/${file}`);
+              }
+            }
+          }
+
+          const cacheVersion = `huiqiantong-shell-${Date.now()}`;
+          const swSource = `// Auto-generated PWA Service Worker for 會簽通
+const CACHE_NAME = ${JSON.stringify(cacheVersion)};
+const PRECACHE_URLS = ${JSON.stringify(coreAssets, null, 2)};
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.addAll(PRECACHE_URLS))
+      .then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith('huiqiantong-shell-') && k !== CACHE_NAME)
+            .map((k) => caches.delete(k))
+        )
+      )
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+
+  // Navigation requests: Network-first with offline fallback to cached app shell
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match('./index.html'))
+    );
+    return;
+  }
+
+  // Same-origin static assets: Cache-first with dynamic caching for lazy chunks
+  event.respondWith(
+    caches.match(req).then((cached) => {
+      if (cached) return cached;
+      return fetch(req).then((res) => {
+        if (res && res.ok && res.type === 'basic') {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+        }
+        return res;
+      });
+    })
+  );
+});
+`;
+          fs.writeFileSync(path.join(distDir, 'sw.js'), swSource, 'utf8');
+        },
+      },
     ],
     resolve: {
       alias: {

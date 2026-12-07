@@ -31,10 +31,11 @@ export function QuickHelpModal({ open, mode, onClose }: QuickHelpModalProps) {
       open={open}
       onClose={onClose}
       ariaLabelledBy={titleId}
-      className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl"
+      className="w-full max-w-lg"
     >
-      {/* Modal Header */}
-      <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-[#1e3a5f] px-5 py-4 text-white">
+      <div className="w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        {/* Modal Header */}
+        <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-[#1e3a5f] px-5 py-4 text-white">
         <div className="flex items-center gap-2.5">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/15">
             {isMobile ? (
@@ -206,6 +207,7 @@ export function QuickHelpModal({ open, mode, onClose }: QuickHelpModalProps) {
         >
           我知道了，開始使用
         </button>
+      </div>
       </div>
     </NativeDialog>
   );

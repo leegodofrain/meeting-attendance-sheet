@@ -33,6 +33,7 @@ jobs:
         env:
           VITE_READ_FLOW_URL: ${{ secrets.VITE_READ_FLOW_URL }}
           VITE_WRITE_FLOW_URL: ${{ secrets.VITE_WRITE_FLOW_URL }}
+          VITE_ADMIN_PASSCODE: ${{ secrets.VITE_ADMIN_PASSCODE }}
         run: npm run build
 
       - name: Upload artifact

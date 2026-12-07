@@ -26,6 +26,21 @@ export const DEFAULT_WRITE_FLOW_URL = (
   import.meta.env.VITE_WRITE_FLOW_URL?.trim() || FALLBACK_WRITE_FLOW_URL
 ).trim();
 
+/**
+ * 選填：獨立的「管理模式／後臺管理」通行碼（由 .env 或 GitHub Secrets 的 VITE_ADMIN_PASSCODE 注入）。
+ * 若未設定（空字串），系統自動沿用雲端連線之「公司通行碼」。
+ */
+export const DEFAULT_ADMIN_PASSCODE = (import.meta.env.VITE_ADMIN_PASSCODE ?? '').trim();
+
+export function hasDedicatedAdminPasscode(): boolean {
+  return DEFAULT_ADMIN_PASSCODE.length > 0;
+}
+
+export function getExpectedAdminPasscode(config: CloudSyncConfig): string {
+  if (DEFAULT_ADMIN_PASSCODE) return DEFAULT_ADMIN_PASSCODE;
+  return config.passcode.trim();
+}
+
 export const DEFAULT_CLOUD_CONFIG: CloudSyncConfig = {
   enabled: false,
   readUrl: '',
