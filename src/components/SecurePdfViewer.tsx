@@ -100,6 +100,7 @@ export function SecurePdfViewer({
   const [isLoading, setIsLoading] = useState(false);
   const [isRenderingPage, setIsRenderingPage] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [renderRetryTick, setRenderRetryTick] = useState(0);
   const [isRevoked, setIsRevoked] = useState(false);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
 
@@ -256,18 +257,32 @@ export function SecurePdfViewer({
   // Render active page onto Canvas with HiDPI scaling + baked watermark
   useEffect(() => {
     if (!open || !pdfDoc || isRevoked || !canvasRef.current) return;
+    if (containerSize.width <= 0 || containerSize.height <= 0) return;
 
     let cancelled = false;
     setIsRenderingPage(true);
 
     void (async () => {
       try {
+        // Always wait for any previous pdf.js renderTask to finish cancelling before reusing the same canvas
+        const prevTask = renderTaskRef.current;
+        if (prevTask) {
+          renderTaskRef.current = null;
+          try {
+            prevTask.cancel();
+            await prevTask.promise;
+          } catch {
+            // Expected RenderingCancelledException
+          }
+        }
+        if (cancelled) return;
+
         const page = await pdfDoc.getPage(pageNumber);
         if (cancelled) return;
 
         const baseViewport = page.getViewport({ scale: 1 });
-        const availW = containerSize.width > 0 ? containerSize.width : 760;
-        const availH = containerSize.height > 0 ? containerSize.height : 560;
+        const availW = containerSize.width;
+        const availH = containerSize.height;
         const targetCssWidth = Math.max(
           260,
           Math.min(availW, fitMode === 'page' ? 1120 : 960)
@@ -277,41 +292,56 @@ export function SecurePdfViewer({
         const fitScale =
           fitMode === 'page' ? Math.min(widthFitScale, heightFitScale) : widthFitScale;
         const effectiveScale = fitScale * zoom;
-        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+
+        // Cap canvas pixel area <= 10M px so iOS Safari never hits its 16.7M px canvas memory ceiling
+        let dpr = Math.min(window.devicePixelRatio || 1, 2.25);
+        const rawW = baseViewport.width * effectiveScale * dpr;
+        const rawH = baseViewport.height * effectiveScale * dpr;
+        const maxPixels = 10_000_000;
+        if (rawW * rawH > maxPixels) {
+          dpr *= Math.sqrt(maxPixels / (rawW * rawH));
+        }
 
         const renderViewport = page.getViewport({ scale: effectiveScale * dpr });
         const cssViewport = page.getViewport({ scale: effectiveScale });
 
         const canvas = canvasRef.current;
         if (!canvas || cancelled) return;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
 
-        if (renderTaskRef.current) {
-          renderTaskRef.current.cancel();
-        }
-
-        canvas.width = Math.floor(renderViewport.width);
-        canvas.height = Math.floor(renderViewport.height);
-        canvas.style.width = `${Math.floor(cssViewport.width)}px`;
-        canvas.style.height = `${Math.floor(cssViewport.height)}px`;
+        canvas.width = Math.max(1, Math.floor(renderViewport.width));
+        canvas.height = Math.max(1, Math.floor(renderViewport.height));
+        canvas.style.width = `${Math.max(1, Math.floor(cssViewport.width))}px`;
+        canvas.style.height = `${Math.max(1, Math.floor(cssViewport.height))}px`;
 
         const task = page.render({
           canvas,
-          canvasContext: ctx,
           viewport: renderViewport,
         });
         renderTaskRef.current = task;
         await task.promise;
+        if (renderTaskRef.current === task) {
+          renderTaskRef.current = null;
+        }
 
         if (!cancelled && watermarkText) {
-          drawCanvasWatermark(ctx, canvas.width, canvas.height, watermarkText);
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            drawCanvasWatermark(ctx, canvas.width, canvas.height, watermarkText);
+          }
+        }
+        if (!cancelled) {
+          setErrorMessage(null);
         }
       } catch (err) {
         if (cancelled) return;
         const name = err instanceof Error ? err.name : '';
-        if (name !== 'RenderingCancelledException') {
-          setErrorMessage('頁面繪製失敗，請重試或調整縮放比例。');
+        const detail = err instanceof Error ? err.message : '';
+        if (name !== 'RenderingCancelledException' && !detail.includes('Rendering cancelled')) {
+          setErrorMessage(
+            detail
+              ? `頁面繪製失敗（${detail.slice(0, 100)}），請重試或調整縮放比例。`
+              : '頁面繪製失敗，請重試或調整縮放比例。'
+          );
         }
       } finally {
         if (!cancelled) setIsRenderingPage(false);
@@ -322,10 +352,9 @@ export function SecurePdfViewer({
       cancelled = true;
       if (renderTaskRef.current) {
         renderTaskRef.current.cancel();
-        renderTaskRef.current = null;
       }
     };
-  }, [open, pdfDoc, pageNumber, zoom, fitMode, containerSize, isRevoked, watermarkText]);
+  }, [open, pdfDoc, pageNumber, zoom, fitMode, containerSize, isRevoked, watermarkText, renderRetryTick]);
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length !== 1 || zoom > 1.05) {
@@ -441,13 +470,27 @@ export function SecurePdfViewer({
           <div className="my-auto max-w-md rounded-2xl border border-amber-500/30 bg-slate-800/90 p-7 text-center">
             <p className="text-sm font-semibold text-amber-300">無法開啟文件</p>
             <p className="mt-2 text-xs leading-relaxed text-slate-300">{errorMessage}</p>
-            <button
-              type="button"
-              onClick={onClose}
-              className="mt-5 min-h-[40px] rounded-lg bg-white px-5 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-200"
-            >
-              關閉
-            </button>
+            <div className="mt-5 flex items-center justify-center gap-2.5">
+              {pdfDoc && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMessage(null);
+                    setRenderRetryTick((t) => t + 1);
+                  }}
+                  className="min-h-[40px] rounded-lg bg-sky-500 px-5 py-2 text-xs font-semibold text-white hover:bg-sky-400"
+                >
+                  重新繪製
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[40px] rounded-lg bg-white px-5 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-200"
+              >
+                關閉
+              </button>
+            </div>
           </div>
         ) : (
           <div className="relative my-auto flex flex-col items-center">
