@@ -9,6 +9,35 @@ export const DEFAULT_MEETING_INFO: MeetingInfo = {
   organizer: '資訊發展局 數位治理科',
   notes: '請各位與會代表於會議開始前完成簽到，議程資料已同步置於座位席次。',
   cateringInfo: '會後 16:30 於 301 會議廳門口報到處領取精緻餐盒與茶飲。',
+  agenda: [
+    {
+      id: 'ag-demo-1',
+      time: '14:00 - 14:15',
+      topic: '主席致詞與上次會議決議執行情形追蹤',
+      presenter: '林副秘書長 / 數位治理科',
+      description: '確認前次跨局處數位化指標進度與待協助事項。',
+    },
+    {
+      id: 'ag-demo-2',
+      time: '14:15 - 15:10',
+      topic: '專題報告：2026 年度資安零信任與無紙化簽核推動藍圖',
+      presenter: '資訊發展局 陳怡君 專門委員',
+      description: '涵蓋行動端無紙化會議、跨局處資料交換與權限控管實作。',
+    },
+    {
+      id: 'ag-demo-3',
+      time: '15:10 - 16:00',
+      topic: '各局處提案討論與資源協調',
+      presenter: '交通運輸局 / 財政局 / 民政局',
+      description: '請各提案單位簡要說明預計時程與預算需求。',
+    },
+    {
+      id: 'ag-demo-4',
+      time: '16:00 - 16:30',
+      topic: '臨時動議與主席裁示',
+      presenter: '全體與會代表',
+    },
+  ],
 };
 
 /**

@@ -60,7 +60,7 @@ const FAQ_LIST: FaqItem[] = [
   {
     tag: '管理模式',
     q: '「簽到模式」和「管理模式」有什麼差別？雲端連線設定在哪裡？',
-    a: '為了讓公開頁面最乾淨簡潔，系統預設開啟為「簽到模式」，只保留現場簽到、QR Code、公用平板與使用手冊；若承辦人需要建立／編輯會議、匯入名單、匯出報表或檢視歷史紀錄與雲端連線設定，請點右上角「管理模式」輸入通行碼解鎖（解鎖後即可於「後臺管理 → 雲端連線設定」調整連線參數，關閉分頁將自動重新鎖定）。',
+    a: '為了讓公開頁面最乾淨簡潔，系統預設開啟為「簽到模式」，僅顯示現場簽到、今日議程與附件、使用手冊與右上角「管理模式」鎖定按鈕；若承辦人需要建立／編輯會議、設定議程與上傳 PDF、匯入名單、匯出報表或調整雲端連線設定，請點右上角「管理模式」輸入通行碼解鎖（關閉分頁將自動重新鎖定）。',
   },
   {
     tag: '首次連線',
@@ -83,9 +83,9 @@ const FAQ_LIST: FaqItem[] = [
     a: '系統採智慧隱藏設計：只有承辦人在「會議與名單設定」填寫了「餐飲資訊」或在名單中標註了個人「餐點（葷食／素食／不需用餐／自訂）」時，手機簽到成功回執與工作人員櫃檯才會自動顯示餐飲卡片；若該場無供餐則完全隱藏，保持畫面簡潔。',
   },
   {
-    tag: '會議文件',
-    q: '手機掃碼後為什麼點「會議文件」看不到檔案，或提示無法開啟？',
-    a: '會議文件有三道資安保護：① 必須先完成手寫簽到才能解鎖（若稍早已於公用平板簽過名，可點選「已在公用平板完成簽到？選取本人姓名解鎖」）；② 超過承辦人設定的「文件存取截止時間」或承辦人按下「立即關閉文件存取」後，系統與雲端皆會強制收回權限；③ 文件僅供線上畫布閱讀且帶個人浮水印，不提供下載與列印。',
+    tag: '議程與附件',
+    q: '為什麼議程文字可以直接看，但投影片／附件 PDF 點不開或提示需要簽到？',
+    a: '系統將「文字議程」設為免簽名即可預覽，方便同仁會前掌握流程；而所有 PDF（簡報投影片、會議附件、會議議程 PDF）皆受三道資安保護：① 須先完成手寫簽到才能解鎖（已在平板簽過名者可點「選取本人姓名解鎖」）；② 超過「文件存取截止時間」或承辦人按下「立即關閉」後強制收回權限；③ 純畫布閱讀帶個人浮水印，不提供下載與列印，投影片支援左右滑動換頁。',
   },
   {
     tag: '例行會議',
@@ -535,10 +535,10 @@ export function UserGuideView({
               <div>
                 <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
                   <ShieldCheck className="h-4 w-4 text-[#1e3a5f]" aria-hidden="true" />
-                  步驟 3：上傳 PDF 會議文件與存取截止時間（選用）
+                  步驟 3：建立會議議程與上傳分類 PDF（選用）
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-                  拖曳上傳會議簡報或議程 PDF（單檔上限 15 MB），設定「<strong>文件存取截止時間</strong>」與「<strong>個人防外流浮水印</strong>」。與會者須先完成手寫簽到才能在手機線上滑動閱讀，<strong>無法下載或列印</strong>，會議結束一到期即自動收回權限。
+                  可逐項建立<strong>文字議程</strong>（免簽名可先預覽，亦可關聯特定 PDF），並拖曳上傳 <strong>PDF</strong>（上限 15 MB，可分類為「簡報投影片」、「會議附件」或「會議議程 PDF」），統一由 SharePoint 管理。所有 PDF 皆須簽名解鎖、禁下載列印、含個人浮水印並於到期時自動收回。
                 </p>
               </div>
               <div className="mt-4 rounded-xl border border-slate-200 bg-white p-3 text-[11px]" aria-hidden="true">
@@ -723,7 +723,7 @@ export function UserGuideView({
                   <p className="mt-1 text-[10px] text-amber-950/90">會後於報到處領取餐盒與茶飲</p>
                 </div>
                 <div className="mt-2 rounded-lg bg-[#1e3a5f] py-1.5 text-center text-[10px] font-semibold text-white">
-                  前往線上閱讀會議文件
+                  閱讀會議附件與投影片
                 </div>
               </div>
               <p className="mt-3 text-xs leading-relaxed text-slate-600">
@@ -737,11 +737,11 @@ export function UserGuideView({
                 <span className="flex h-6 w-6 items-center justify-center rounded-full bg-teal-700 font-mono text-xs font-bold text-white">
                   4
                 </span>
-                <h3 className="text-sm font-bold text-slate-900">線上閱讀 PDF</h3>
+                <h3 className="text-sm font-bold text-slate-900">看議程與閱讀投影片</h3>
               </div>
               <div className="mt-3 flex-1 rounded-xl border border-slate-200 bg-slate-900 p-3 text-[11px] text-white" aria-hidden="true">
                 <div className="flex items-center justify-between text-[10px] text-slate-300">
-                  <span>季度簡報.pdf</span>
+                  <span>季度簡報.pdf · 投影片</span>
                   <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-300">僅供閱讀</span>
                 </div>
                 <div className="relative mt-2 flex h-24 items-center justify-center overflow-hidden rounded-lg bg-white p-2 text-slate-800">
@@ -756,7 +756,7 @@ export function UserGuideView({
                 </div>
               </div>
               <p className="mt-3 text-xs leading-relaxed text-slate-600">
-                完成簽到自動解鎖「<strong>會議文件</strong>」分頁（支援縮放翻頁，帶個人防外流浮水印、無下載按鈕，會後到期自動鎖定）。
+                「<strong>會議議程</strong>」免簽名可先看；完成簽到後於「<strong>附件投影片</strong>」或主頁「<strong>今日議程與附件</strong>」即可線上滑動閱讀（投影片整頁適應、帶個人浮水印、無下載列印）。
               </p>
             </div>
           </div>

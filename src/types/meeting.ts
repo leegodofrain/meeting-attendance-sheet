@@ -1,3 +1,12 @@
+export interface AgendaItem {
+  id: string;
+  time?: string; // e.g. "14:00 - 14:20"
+  topic: string; // Agenda item title
+  presenter?: string; // Presenter or reporting unit
+  description?: string; // Optional notes / details
+  linkedDocId?: string; // Optional linked MeetingDocument.id
+}
+
 export interface MeetingInfo {
   title: string;
   date: string;
@@ -7,6 +16,7 @@ export interface MeetingInfo {
   organizer: string;
   notes: string;
   cateringInfo?: string; // Shared catering / meal pickup instructions shown after check-in
+  agenda?: AgendaItem[]; // Structured meeting agenda (visible before check-in)
 }
 
 export type AttendanceStatus = 'pending' | 'checked_in' | 'leave' | 'absent';
@@ -34,6 +44,14 @@ export interface Attendee {
   mealPreference?: string; // Personal meal preference (e.g. 葷食, 素食, 不需用餐, or custom)
 }
 
+export type MeetingDocumentCategory = 'agenda' | 'slides' | 'attachment';
+
+export const DOCUMENT_CATEGORY_LABELS: Record<MeetingDocumentCategory, string> = {
+  agenda: '會議議程 PDF',
+  slides: '簡報投影片',
+  attachment: '會議附件',
+};
+
 export interface MeetingDocument {
   id: string; // Unique document code (DocId)
   spItemId?: number; // SharePoint Document Library Item ID
@@ -42,6 +60,7 @@ export interface MeetingDocument {
   fileSize: number; // Bytes
   pageCount?: number; // Total PDF pages
   uploadedAt: string; // YYYY-MM-DD HH:mm:ss
+  category?: MeetingDocumentCategory; // 'agenda' | 'slides' | 'attachment' (default 'attachment')
 }
 
 export interface MeetingDocAccessPolicy {
@@ -97,7 +116,7 @@ export interface MealPreferenceStat {
   attended: number;
 }
 
-export type WorkspaceTab = 'checkin' | 'setup' | 'export' | 'admin' | 'guide';
+export type WorkspaceTab = 'checkin' | 'materials' | 'setup' | 'export' | 'admin' | 'guide';
 
 export type AppViewMode = 'admin' | 'self_checkin' | 'tablet_kiosk';
 

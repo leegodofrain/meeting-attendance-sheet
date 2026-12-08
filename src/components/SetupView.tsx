@@ -1,12 +1,17 @@
 import { useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Clock,
   Download,
   Eye,
   FileSpreadsheet,
   FileText,
+  ListOrdered,
   Lock,
+  Paperclip,
   Plus,
+  Presentation,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -15,10 +20,13 @@ import {
   Utensils,
 } from 'lucide-react';
 import {
+  DOCUMENT_CATEGORY_LABELS,
   getAttendeeStatus,
+  type AgendaItem,
   type Attendee,
   type MeetingDocAccessPolicy,
   type MeetingDocument,
+  type MeetingDocumentCategory,
   type MeetingInfo,
 } from '../types/meeting';
 import { computeMealStats } from '../utils/attendanceStats';
@@ -62,7 +70,8 @@ interface SetupViewProps {
     patch: Partial<Pick<Attendee, 'employeeId' | 'name' | 'unit' | 'title' | 'mealPreference'>>
   ) => void;
   onDeleteAttendee: (id: string) => void;
-  onUploadDocument: (file: File) => Promise<void>;
+  onUploadDocument: (file: File, category: MeetingDocumentCategory) => Promise<void>;
+  onUpdateDocumentCategory: (docId: string, category: MeetingDocumentCategory) => void;
   onDeleteDocument: (docId: string) => void;
   onUpdateDocAccess: (policy: MeetingDocAccessPolicy) => void;
   onPreviewDocument: (doc: MeetingDocument) => void;
@@ -82,6 +91,7 @@ export function SetupView({
   onUpdateAttendee,
   onDeleteAttendee,
   onUploadDocument,
+  onUpdateDocumentCategory,
   onDeleteDocument,
   onUpdateDocAccess,
   onPreviewDocument,
@@ -95,6 +105,24 @@ export function SetupView({
   const [isDragging, setIsDragging] = useState(false);
   const [isDraggingPdf, setIsDraggingPdf] = useState(false);
   const [isUploadingPdf, setIsUploadingPdf] = useState(false);
+  const [uploadCategory, setUploadCategory] = useState<MeetingDocumentCategory>('slides');
+
+  // Structured agenda add/edit state
+  const [newAgendaTime, setNewAgendaTime] = useState('');
+  const [newAgendaTopic, setNewAgendaTopic] = useState('');
+  const [newAgendaPresenter, setNewAgendaPresenter] = useState('');
+  const [newAgendaDesc, setNewAgendaDesc] = useState('');
+  const [newAgendaDocId, setNewAgendaDocId] = useState('');
+  const [editingAgendaId, setEditingAgendaId] = useState<string | null>(null);
+  const [agendaDraft, setAgendaDraft] = useState<{
+    time: string;
+    topic: string;
+    presenter: string;
+    description: string;
+    linkedDocId: string;
+  }>({ time: '', topic: '', presenter: '', description: '', linkedDocId: '' });
+
+  const agendaItems = meeting.agenda ?? [];
 
   // Bulk paste text area
   const [showBulkPaste, setShowBulkPaste] = useState(false);
@@ -240,7 +268,7 @@ export function SetupView({
           );
           continue;
         }
-        await onUploadDocument(file);
+        await onUploadDocument(file, uploadCategory);
       }
     } finally {
       setIsUploadingPdf(false);
@@ -248,6 +276,72 @@ export function SetupView({
         pdfInputRef.current.value = '';
       }
     }
+  };
+
+  const handleAddAgendaItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    const topic = newAgendaTopic.trim();
+    if (!topic) return;
+    const item: AgendaItem = {
+      id: `ag-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      time: newAgendaTime.trim() || undefined,
+      topic,
+      presenter: newAgendaPresenter.trim() || undefined,
+      description: newAgendaDesc.trim() || undefined,
+      linkedDocId: newAgendaDocId || undefined,
+    };
+    onUpdateMeeting({ ...meeting, agenda: [...agendaItems, item] });
+    setNewAgendaTime('');
+    setNewAgendaTopic('');
+    setNewAgendaPresenter('');
+    setNewAgendaDesc('');
+    setNewAgendaDocId('');
+  };
+
+  const handleMoveAgenda = (index: number, delta: -1 | 1) => {
+    const targetIdx = index + delta;
+    if (targetIdx < 0 || targetIdx >= agendaItems.length) return;
+    const next = [...agendaItems];
+    const [moved] = next.splice(index, 1);
+    next.splice(targetIdx, 0, moved);
+    onUpdateMeeting({ ...meeting, agenda: next });
+  };
+
+  const handleDeleteAgenda = (id: string) => {
+    const next = agendaItems.filter((item) => item.id !== id);
+    onUpdateMeeting({ ...meeting, agenda: next.length > 0 ? next : undefined });
+    if (editingAgendaId === id) setEditingAgendaId(null);
+  };
+
+  const startEditAgenda = (item: AgendaItem) => {
+    setEditingAgendaId(item.id);
+    setAgendaDraft({
+      time: item.time ?? '',
+      topic: item.topic,
+      presenter: item.presenter ?? '',
+      description: item.description ?? '',
+      linkedDocId: item.linkedDocId ?? '',
+    });
+  };
+
+  const saveEditAgenda = () => {
+    if (!editingAgendaId) return;
+    const topic = agendaDraft.topic.trim();
+    if (!topic) return;
+    const next = agendaItems.map((item) =>
+      item.id === editingAgendaId
+        ? {
+            ...item,
+            time: agendaDraft.time.trim() || undefined,
+            topic,
+            presenter: agendaDraft.presenter.trim() || undefined,
+            description: agendaDraft.description.trim() || undefined,
+            linkedDocId: agendaDraft.linkedDocId || undefined,
+          }
+        : item
+    );
+    onUpdateMeeting({ ...meeting, agenda: next });
+    setEditingAgendaId(null);
   };
 
   const applyQuickAccessPreset = (preset: 'meeting_end' | 'plus_30m' | 'plus_2h' | 'today_end') => {
@@ -429,6 +523,235 @@ export function SetupView({
         </div>
       </section>
 
+      {/* Section 1.5: Structured Meeting Agenda */}
+      <section className="rounded-xl border border-slate-200 bg-white p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+          <div className="flex items-center gap-1.5">
+            <ListOrdered className="h-4.5 w-4.5 text-[#1e3a5f]" aria-hidden="true" />
+            <h2 className="text-lg font-bold text-slate-900">會議議程</h2>
+            <InfoTip text="結構化文字議程可供與會同仁免簽名直接預覽；亦可於下方文件區上傳「會議議程 PDF」供簽名後閱讀，或將單筆議程關聯至特定簡報／附件。" />
+          </div>
+          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-mono text-xs font-semibold text-slate-600 tabular-nums">
+            共 {agendaItems.length} 項
+          </span>
+        </div>
+
+        {/* Add Agenda Item Form */}
+        <form
+          onSubmit={handleAddAgendaItem}
+          className="mt-4 grid grid-cols-1 gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-12"
+        >
+          <input
+            type="text"
+            value={newAgendaTime}
+            onChange={(e) => setNewAgendaTime(e.target.value)}
+            placeholder="時間段（如 14:00 - 14:20）"
+            className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none sm:col-span-3"
+          />
+          <input
+            type="text"
+            required
+            value={newAgendaTopic}
+            onChange={(e) => setNewAgendaTopic(e.target.value)}
+            placeholder="議程項目名稱 *"
+            className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none sm:col-span-5"
+          />
+          <input
+            type="text"
+            value={newAgendaPresenter}
+            onChange={(e) => setNewAgendaPresenter(e.target.value)}
+            placeholder="報告人／單位（選填）"
+            className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none sm:col-span-4"
+          />
+          <input
+            type="text"
+            value={newAgendaDesc}
+            onChange={(e) => setNewAgendaDesc(e.target.value)}
+            placeholder="議程摘要或備註（選填）"
+            className={`min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none ${
+              documents.length > 0 ? 'sm:col-span-6' : 'sm:col-span-10'
+            }`}
+          />
+          {documents.length > 0 && (
+            <select
+              aria-label="關聯會議 PDF 文件"
+              value={newAgendaDocId}
+              onChange={(e) => setNewAgendaDocId(e.target.value)}
+              className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:border-[#1e3a5f] focus:outline-none sm:col-span-4"
+            >
+              <option value="">不關聯 PDF 文件</option>
+              {documents.map((doc) => (
+                <option key={doc.id} value={doc.id}>
+                  關聯：{doc.title}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="submit"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-[#1e3a5f] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#152a46] whitespace-nowrap sm:col-span-2"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            新增議程
+          </button>
+        </form>
+
+        {/* Agenda List */}
+        {agendaItems.length > 0 ? (
+          <ol className="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200">
+            {agendaItems.map((item, idx) => {
+              const isEditing = editingAgendaId === item.id;
+              const linkedDoc = item.linkedDocId
+                ? documents.find((d) => d.id === item.linkedDocId)
+                : undefined;
+
+              return (
+                <li key={item.id} className="px-4 py-3">
+                  {isEditing ? (
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                      <input
+                        type="text"
+                        value={agendaDraft.time}
+                        onChange={(e) => setAgendaDraft((d) => ({ ...d, time: e.target.value }))}
+                        placeholder="時間段"
+                        className="min-h-[36px] rounded border border-slate-300 px-2.5 py-1 text-xs sm:col-span-3"
+                      />
+                      <input
+                        type="text"
+                        value={agendaDraft.topic}
+                        onChange={(e) => setAgendaDraft((d) => ({ ...d, topic: e.target.value }))}
+                        placeholder="議程項目 *"
+                        className="min-h-[36px] rounded border border-slate-300 px-2.5 py-1 text-xs sm:col-span-5"
+                      />
+                      <input
+                        type="text"
+                        value={agendaDraft.presenter}
+                        onChange={(e) =>
+                          setAgendaDraft((d) => ({ ...d, presenter: e.target.value }))
+                        }
+                        placeholder="報告人／單位"
+                        className="min-h-[36px] rounded border border-slate-300 px-2.5 py-1 text-xs sm:col-span-4"
+                      />
+                      <input
+                        type="text"
+                        value={agendaDraft.description}
+                        onChange={(e) =>
+                          setAgendaDraft((d) => ({ ...d, description: e.target.value }))
+                        }
+                        placeholder="議程摘要或備註"
+                        className="min-h-[36px] rounded border border-slate-300 px-2.5 py-1 text-xs sm:col-span-6"
+                      />
+                      <select
+                        value={agendaDraft.linkedDocId}
+                        onChange={(e) =>
+                          setAgendaDraft((d) => ({ ...d, linkedDocId: e.target.value }))
+                        }
+                        className="min-h-[36px] rounded border border-slate-300 bg-white px-2.5 py-1 text-xs sm:col-span-4"
+                      >
+                        <option value="">不關聯 PDF 文件</option>
+                        {documents.map((doc) => (
+                          <option key={doc.id} value={doc.id}>
+                            關聯：{doc.title}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="flex items-center justify-end gap-1.5 sm:col-span-2">
+                        <button
+                          type="button"
+                          onClick={saveEditAgenda}
+                          className="min-h-[34px] rounded bg-[#1e3a5f] px-3 py-1 text-xs font-semibold text-white hover:bg-[#152a46]"
+                        >
+                          儲存
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingAgendaId(null)}
+                          className="min-h-[34px] rounded border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#1e3a5f]/10 font-mono text-xs font-bold text-[#1e3a5f] tabular-nums">
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {item.time && (
+                              <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 tabular-nums">
+                                {item.time}
+                              </span>
+                            )}
+                            <p className="text-sm font-semibold text-slate-900">{item.topic}</p>
+                            {item.presenter && (
+                              <span className="text-xs text-slate-500">· {item.presenter}</span>
+                            )}
+                          </div>
+                          {item.description && (
+                            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                              {item.description}
+                            </p>
+                          )}
+                          {linkedDoc && (
+                            <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-800">
+                              <Paperclip className="h-3 w-3" aria-hidden="true" />
+                              關聯文件：{linkedDoc.title}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => handleMoveAgenda(idx, -1)}
+                          aria-label={`上移議程 ${item.topic}`}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-35"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === agendaItems.length - 1}
+                          onClick={() => handleMoveAgenda(idx, 1)}
+                          aria-label={`下移議程 ${item.topic}`}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-35"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startEditAgenda(item)}
+                          className="min-h-[32px] rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          編輯
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteAgenda(item.id)}
+                          aria-label={`刪除議程 ${item.topic}`}
+                          className="inline-flex min-h-[32px] items-center rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-red-700 hover:border-red-200 hover:bg-red-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        ) : (
+          <p className="mt-4 text-center text-xs text-slate-400">
+            尚未建立文字議程；可於上方新增，或直接於下方上傳「會議議程 PDF」。
+          </p>
+        )}
+      </section>
+
       {/* Section 2: Meeting PDF Documents & Anti-Download Access Policy */}
       <section className="rounded-xl border border-slate-200 bg-white p-6">
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
@@ -557,7 +880,7 @@ export function SetupView({
               void handlePdfUploadFiles(e.dataTransfer.files);
             }
           }}
-          className={`mt-4 flex flex-col items-center justify-between gap-4 rounded-xl border border-dashed px-5 py-4 transition-colors sm:flex-row ${
+          className={`mt-4 flex flex-col items-center justify-between gap-4 rounded-xl border border-dashed px-5 py-4 transition-colors lg:flex-row ${
             isDraggingPdf
               ? 'border-[#1e3a5f] bg-[#1e3a5f]/[0.04]'
               : 'border-slate-300 bg-slate-50/50'
@@ -569,15 +892,37 @@ export function SetupView({
             </div>
             <div>
               <p className="text-sm font-medium text-slate-900">
-                拖曳 PDF 會議文件至此，或點擊選擇上傳（支援多檔）
+                拖曳 PDF（議程／投影片／附件）至此，或點擊上傳
               </p>
               <p className="mt-0.5 text-xs text-slate-500">
-                僅限 `.pdf` 格式，單檔上限 15 MB；與會者僅能於期限內在手機線上閱讀，無法下載原檔。
+                僅限 `.pdf`（上限 15 MB），同步儲存於 SharePoint；與會者簽名後僅可線上閱讀，不可下載。
               </p>
             </div>
           </div>
 
-          <div className="shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {/* Upload Category Picker */}
+            <div
+              role="group"
+              aria-label="選擇上傳檔案類型"
+              className="flex items-center gap-1 rounded-lg bg-slate-200/70 p-1"
+            >
+              {(['slides', 'attachment', 'agenda'] as MeetingDocumentCategory[]).map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setUploadCategory(cat)}
+                  className={`min-h-[32px] rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                    uploadCategory === cat
+                      ? 'bg-white text-[#1e3a5f] shadow-xs font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {DOCUMENT_CATEGORY_LABELS[cat]}
+                </button>
+              ))}
+            </div>
+
             <input
               ref={pdfInputRef}
               type="file"
@@ -609,47 +954,76 @@ export function SetupView({
         {/* Uploaded PDF List */}
         {documents.length > 0 ? (
           <div className="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200">
-            {documents.map((doc) => (
-              <div
-                key={doc.id}
-                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-700">
-                    <FileText className="h-4 w-4" aria-hidden="true" />
+            {documents.map((doc) => {
+              const cat: MeetingDocumentCategory = doc.category ?? 'attachment';
+              const iconTone =
+                cat === 'slides'
+                  ? 'bg-indigo-50 text-indigo-700'
+                  : cat === 'agenda'
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : 'bg-red-50 text-red-700';
+              return (
+                <div
+                  key={doc.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${iconTone}`}
+                    >
+                      {cat === 'slides' ? (
+                        <Presentation className="h-4 w-4" aria-hidden="true" />
+                      ) : cat === 'agenda' ? (
+                        <ListOrdered className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <FileText className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-slate-900">{doc.title}</p>
+                      <p className="mt-0.5 truncate text-xs text-slate-500 tabular-nums">
+                        {doc.fileName}
+                        {doc.fileSize > 0 ? ` · ${formatFileSize(doc.fileSize)}` : ''}
+                        {doc.pageCount ? ` · ${doc.pageCount} 頁` : ''}
+                        {doc.uploadedAt ? ` · 上傳於 ${doc.uploadedAt}` : ''}
+                      </p>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-slate-900">{doc.title}</p>
-                    <p className="mt-0.5 truncate text-xs text-slate-500 tabular-nums">
-                      {doc.fileName}
-                      {doc.fileSize > 0 ? ` · ${formatFileSize(doc.fileSize)}` : ''}
-                      {doc.pageCount ? ` · ${doc.pageCount} 頁` : ''}
-                      {doc.uploadedAt ? ` · 上傳於 ${doc.uploadedAt}` : ''}
-                    </p>
-                  </div>
-                </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onPreviewDocument(doc)}
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                  >
-                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                    預覽
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteDocument(doc.id)}
-                    aria-label={`刪除文件 ${doc.title}`}
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:border-red-200 hover:bg-red-50"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    刪除
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label={`${doc.title} 的文件類型`}
+                      value={cat}
+                      onChange={(e) =>
+                        onUpdateDocumentCategory(doc.id, e.target.value as MeetingDocumentCategory)
+                      }
+                      className="min-h-[34px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 focus:border-[#1e3a5f] focus:bg-white focus:outline-none"
+                    >
+                      <option value="slides">簡報投影片</option>
+                      <option value="attachment">會議附件</option>
+                      <option value="agenda">會議議程 PDF</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => onPreviewDocument(doc)}
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      預覽
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteDocument(doc.id)}
+                      aria-label={`刪除文件 ${doc.title}`}
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:border-red-200 hover:bg-red-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      刪除
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         ) : (
           <p className="mt-4 text-center text-xs text-slate-400">

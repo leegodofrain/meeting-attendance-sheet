@@ -4,17 +4,14 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
-  Clock,
   CloudUpload,
-  FileText,
   HelpCircle,
+  ListOrdered,
   Lock,
   PenLine,
   RefreshCw,
   Search,
-  ShieldCheck,
   Smartphone,
-  UserCheck,
   UserPlus,
   Utensils,
   WifiOff,
@@ -30,11 +27,18 @@ import {
 } from '../types/meeting';
 import {
   evaluateDocAccessStatus,
-  formatFileSize,
   getEffectiveDocAccessPolicy,
 } from '../utils/docStorage';
 import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
 import { ConfirmDialog } from './ConfirmDialog';
+import {
+  AgendaTimelinePanel,
+  buildWatermarkText,
+  DocumentsGatePanel,
+  loadVerifiedReader,
+  saveVerifiedReader,
+  type VerifiedReader,
+} from './MeetingMaterialsPanel';
 
 const SecurePdfViewer = lazy(() =>
   import('./SecurePdfViewer').then((m) => ({ default: m.SecurePdfViewer }))
@@ -42,42 +46,6 @@ const SecurePdfViewer = lazy(() =>
 const QuickHelpModal = lazy(() =>
   import('./QuickHelpModal').then((m) => ({ default: m.QuickHelpModal }))
 );
-
-const SELF_IDENTITY_KEY = 'huiqiantong_self_identity_v1';
-
-interface VerifiedReader {
-  meetingId: string;
-  attendeeId: string;
-  name: string;
-  unit: string;
-}
-
-function loadVerifiedReader(meetingId: string): VerifiedReader | null {
-  try {
-    const raw = sessionStorage.getItem(SELF_IDENTITY_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<VerifiedReader>;
-    if (
-      parsed.meetingId === meetingId &&
-      parsed.attendeeId &&
-      parsed.name &&
-      parsed.unit
-    ) {
-      return parsed as VerifiedReader;
-    }
-  } catch {
-    // Ignore sessionStorage errors
-  }
-  return null;
-}
-
-function saveVerifiedReader(reader: VerifiedReader): void {
-  try {
-    sessionStorage.setItem(SELF_IDENTITY_KEY, JSON.stringify(reader));
-  } catch {
-    // Ignore sessionStorage errors
-  }
-}
 
 interface SelfCheckInViewProps {
   meeting: MeetingRecord | null;
@@ -102,7 +70,7 @@ interface SelfCheckInViewProps {
 }
 
 type SelfFilter = 'all' | 'pending' | 'checked_in';
-type MobileSectionTab = 'checkin' | 'docs';
+type MobileSectionTab = 'checkin' | 'agenda' | 'docs';
 
 interface CheckInReceipt {
   employeeId?: string;
@@ -154,8 +122,6 @@ export function SelfCheckInView({
   const [verifiedReader, setVerifiedReader] = useState<VerifiedReader | null>(() =>
     loadVerifiedReader(targetMeetingId)
   );
-  const [showAlreadySignedPicker, setShowAlreadySignedPicker] = useState(false);
-  const [unlockSearch, setUnlockSearch] = useState('');
   const [activeDoc, setActiveDoc] = useState<MeetingDocument | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
@@ -169,6 +135,7 @@ export function SelfCheckInView({
 
   const attendees = meeting?.attendees ?? [];
   const documents = meeting?.documents ?? [];
+  const agendaItems = meeting?.info.agenda ?? [];
 
   // Periodic clock tick so document expiry updates live on screen
   useEffect(() => {
@@ -188,19 +155,6 @@ export function SelfCheckInView({
       unit: matched.unit,
     };
   }, [meeting, verifiedReader]);
-
-  const checkedInAttendees = useMemo(() => {
-    const q = unlockSearch.trim().toLowerCase();
-    return attendees.filter((a) => {
-      if (getAttendeeStatus(a) !== 'checked_in') return false;
-      if (!q) return true;
-      return (
-        a.name.toLowerCase().includes(q) ||
-        (a.employeeId?.toLowerCase().includes(q) ?? false) ||
-        a.unit.toLowerCase().includes(q)
-      );
-    });
-  }, [attendees, unlockSearch]);
 
   const docPolicy = useMemo(
     () => (meeting ? getEffectiveDocAccessPolicy(meeting) : null),
@@ -411,31 +365,64 @@ export function SelfCheckInView({
           </div>
         </div>
         {meeting && (
-          <div className="mx-auto max-w-lg border-t border-slate-100 px-4 py-2">
-            <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1">
+          <div className="mx-auto max-w-lg border-t border-slate-100 px-3 py-2">
+            <div
+              role="tablist"
+              aria-label="會議功能切換"
+              className="flex items-center gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1"
+            >
               <button
                 type="button"
+                role="tab"
+                aria-selected={mobileTab === 'checkin'}
                 onClick={() => setMobileTab('checkin')}
-                className={`inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                className={`relative inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                   mobileTab === 'checkin'
-                    ? 'bg-white text-[#1e3a5f] shadow-xs'
+                    ? 'bg-white text-[#1e3a5f] shadow-xs ring-1 ring-[#1e3a5f]/15'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <PenLine className="h-3.5 w-3.5" aria-hidden="true" />
+                <PenLine className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 手寫簽到
               </button>
               <button
                 type="button"
-                onClick={() => setMobileTab('docs')}
-                className={`inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  mobileTab === 'docs'
-                    ? 'bg-white text-[#1e3a5f] shadow-xs'
+                role="tab"
+                aria-selected={mobileTab === 'agenda'}
+                onClick={() => setMobileTab('agenda')}
+                className={`relative inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  mobileTab === 'agenda'
+                    ? 'bg-white text-[#1e3a5f] shadow-xs ring-1 ring-[#1e3a5f]/15'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                會議文件
+                <ListOrdered className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                會議議程
+                {agendaItems.length > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+                      mobileTab === 'agenda'
+                        ? 'bg-[#1e3a5f] text-white'
+                        : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {agendaItems.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mobileTab === 'docs'}
+                onClick={() => setMobileTab('docs')}
+                className={`relative inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  mobileTab === 'docs'
+                    ? 'bg-white text-[#1e3a5f] shadow-xs ring-1 ring-[#1e3a5f]/15'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                附件投影片
                 {documents.length > 0 && (
                   <span
                     className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
@@ -491,8 +478,40 @@ export function SelfCheckInView({
               )}
             </div>
           </div>
+        ) : mobileTab === 'agenda' ? (
+          /* Mobile Tab 2: Meeting Agenda (Text readable immediately; PDFs gated by check-in) */
+          <div className="space-y-4">
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h1 className="text-lg font-bold tracking-tight text-slate-900">
+                    {meeting.info.title || '未命名會議'}
+                  </h1>
+                  {meetingMeta && <p className="mt-1 text-xs text-slate-500">{meetingMeta}</p>}
+                  {(meeting.info.host || meeting.info.organizer) && (
+                    <p className="mt-1 text-xs text-slate-500">
+                      {[
+                        meeting.info.host ? `主持人：${meeting.info.host}` : '',
+                        meeting.info.organizer ? `主辦：${meeting.info.organizer}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </section>
+
+            <AgendaTimelinePanel
+              meeting={meeting}
+              activeVerifiedReader={activeVerifiedReader}
+              docAccessAllowed={Boolean(docAccessEval?.allowed)}
+              onOpenDoc={setActiveDoc}
+              onGoToDocsGate={() => setMobileTab('docs')}
+            />
+          </div>
         ) : mobileTab === 'docs' ? (
-          /* Mobile Tab 2: Meeting Documents (Gated by Check-In & Access Window) */
+          /* Mobile Tab 3: Meeting Documents & Slides (Gated by Check-In & Access Window) */
           <div className="space-y-4">
             <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -507,187 +526,21 @@ export function SelfCheckInView({
                   僅供線上閱讀
                 </span>
               </div>
-
-              {docAccessEval && (
-                <div
-                  className={`mt-3 flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium ${
-                    docAccessEval.allowed
-                      ? 'bg-emerald-50 text-emerald-800'
-                      : 'bg-red-50 text-red-800'
-                  }`}
-                >
-                  <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>
-                    {docAccessEval.allowed
-                      ? docAccessEval.expiresAtLabel
-                        ? `開放線上閱讀至 ${docAccessEval.expiresAtLabel}（結束後自動收回權限）`
-                        : '目前開放線上閱讀（無法下載或列印）'
-                      : docAccessEval.reason === 'disabled'
-                        ? '承辦人已關閉本場會議文件存取權限'
-                        : `本場會議文件閱讀期限已於 ${docAccessEval.expiresAtLabel ?? ''} 結束`}
-                  </span>
-                </div>
-              )}
             </section>
 
-            {/* Gate 1: No Documents Uploaded */}
-            {documents.length === 0 ? (
-              <section className="rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center shadow-xs">
-                <FileText className="mx-auto h-9 w-9 text-slate-300" aria-hidden="true" />
-                <p className="mt-3 text-sm font-semibold text-slate-800">
-                  本場會議尚未上傳會議文件
-                </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  若主辦單位稍後補充簡報，請點擊右上角「更新」重新同步。
-                </p>
-              </section>
-            ) : !docAccessEval?.allowed ? (
-              /* Gate 2: Meeting Ended or Access Revoked */
-              <section className="rounded-2xl border border-red-200 bg-white px-6 py-12 text-center shadow-xs">
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-red-600">
-                  <Lock className="h-6 w-6" aria-hidden="true" />
-                </div>
-                <h2 className="mt-3.5 text-base font-bold text-slate-900">
-                  目前已無文件存取權限
-                </h2>
-                <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
-                  {docAccessEval?.reason === 'disabled'
-                    ? '會議承辦人已手動關閉本場會議的線上閱讀權限。'
-                    : '本場會議已結束，系統已自動收回會議文件存取權限。如需調閱請聯繫主辦單位。'}
-                </p>
-              </section>
-            ) : !activeVerifiedReader ? (
-              /* Gate 3: Check-In Required Before Reading */
-              <section className="rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xs">
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#1e3a5f]/10 text-[#1e3a5f]">
-                  <UserCheck className="h-6 w-6" aria-hidden="true" />
-                </div>
-                <h2 className="mt-3.5 text-base font-bold text-slate-900">
-                  請先完成手寫簽到以解鎖會議文件
-                </h2>
-                <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
-                  為確保出席紀錄完整並套用個人防外流浮水印，請先於「手寫簽到」分頁完成簽名即可閱讀本場 {documents.length} 份 PDF 文件。
-                </p>
-
-                <div className="mt-5 flex flex-col gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setMobileTab('checkin')}
-                    className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#1e3a5f] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#152a46]"
-                  >
-                    <PenLine className="h-4 w-4" aria-hidden="true" />
-                    前往手寫簽到
-                  </button>
-
-                  {attendees.some((a) => getAttendeeStatus(a) === 'checked_in') && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAlreadySignedPicker((v) => !v)}
-                      className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                    >
-                      {showAlreadySignedPicker
-                        ? '收合已簽到名單'
-                        : '已在公用平板完成簽到？選取本人姓名解鎖'}
-                    </button>
-                  )}
-                </div>
-
-                {showAlreadySignedPicker && (
-                  <div className="mt-4 space-y-2.5 border-t border-slate-200 pt-4 text-left">
-                    <div className="relative">
-                      <Search
-                        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-                        aria-hidden="true"
-                      />
-                      <input
-                        type="text"
-                        value={unlockSearch}
-                        onChange={(e) => setUnlockSearch(e.target.value)}
-                        placeholder="搜尋您已簽到的姓名或單位…"
-                        className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-900 focus:border-[#1e3a5f] focus:bg-white focus:outline-none"
-                      />
-                    </div>
-                    <div className="max-h-56 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
-                      {checkedInAttendees.length === 0 ? (
-                        <p className="px-4 py-6 text-center text-xs text-slate-400">
-                          查無符合的已簽到人員
-                        </p>
-                      ) : (
-                        checkedInAttendees.map((person) => (
-                          <button
-                            key={person.id}
-                            type="button"
-                            onClick={() => {
-                              const reader: VerifiedReader = {
-                                meetingId: meeting.id,
-                                attendeeId: person.id,
-                                name: person.name,
-                                unit: person.unit,
-                              };
-                              saveVerifiedReader(reader);
-                              setVerifiedReader(reader);
-                              setShowAlreadySignedPicker(false);
-                              setUnlockSearch('');
-                            }}
-                            className="flex min-h-[54px] w-full items-center justify-between gap-2 bg-white px-3.5 py-2.5 text-left hover:bg-slate-50"
-                          >
-                            <div className="min-w-0">
-                              <p className="truncate text-sm font-semibold text-slate-900">
-                                {person.name}
-                              </p>
-                              <p className="truncate text-xs text-slate-500">{person.unit}</p>
-                            </div>
-                            <span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
-                              驗證解鎖
-                            </span>
-                          </button>
-                        ))
-                      )}
-                    </div>
-                  </div>
-                )}
-              </section>
-            ) : (
-              /* Unlocked Document List */
-              <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/70 px-4 py-3 text-xs">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-800">
-                    <ShieldCheck className="h-4 w-4 text-emerald-700" aria-hidden="true" />
-                    已解鎖閱讀 · {activeVerifiedReader.name}（{activeVerifiedReader.unit}）
-                  </span>
-                  <span className="text-[11px] text-slate-500">共 {documents.length} 份 PDF</span>
-                </div>
-
-                <div className="divide-y divide-slate-100">
-                  {documents.map((doc) => (
-                    <button
-                      key={doc.id}
-                      type="button"
-                      onClick={() => setActiveDoc(doc)}
-                      className="flex min-h-[72px] w-full items-center justify-between gap-3 bg-white px-4 py-3.5 text-left transition-colors active:bg-slate-100 hover:bg-slate-50"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-700">
-                          <FileText className="h-5 w-5" aria-hidden="true" />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-bold text-slate-900">{doc.title}</p>
-                          <p className="mt-0.5 truncate text-xs text-slate-500 tabular-nums">
-                            {doc.fileSize > 0 ? formatFileSize(doc.fileSize) : 'PDF 文件'}
-                            {doc.pageCount ? ` · ${doc.pageCount} 頁` : ''}
-                          </p>
-                        </div>
-                      </div>
-
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#1e3a5f] px-3.5 py-1.5 text-xs font-semibold text-white">
-                        <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                        閱讀
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
+            <DocumentsGatePanel
+              meeting={meeting}
+              attendees={attendees}
+              documents={documents}
+              docAccessEval={docAccessEval}
+              activeVerifiedReader={activeVerifiedReader}
+              onSelectVerifiedReader={(reader) => {
+                saveVerifiedReader(reader);
+                setVerifiedReader(reader);
+              }}
+              onGoToCheckIn={() => setMobileTab('checkin')}
+              onOpenDoc={setActiveDoc}
+            />
           </div>
         ) : receipt ? (
           /* Step 3: Check-In Success Receipt */
@@ -793,7 +646,21 @@ export function SelfCheckInView({
                   className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1e3a5f] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#152a46]"
                 >
                   <BookOpen className="h-4 w-4" aria-hidden="true" />
-                  前往線上閱讀會議文件（{documents.length} 份）
+                  閱讀會議附件與投影片（{documents.length} 份）
+                </button>
+              )}
+
+              {agendaItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReceipt(null);
+                    setMobileTab('agenda');
+                  }}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-[#1e3a5f] transition-colors hover:bg-slate-50"
+                >
+                  <ListOrdered className="h-4 w-4" aria-hidden="true" />
+                  查看會議議程（{agendaItems.length} 項）
                 </button>
               )}
 
@@ -1230,8 +1097,8 @@ export function SelfCheckInView({
             doc={activeDoc}
             loadBytes={onLoadDocumentBytes}
             watermarkText={
-              docPolicy?.watermarkEnabled && activeVerifiedReader
-                ? `僅供會議線上閱讀 · ${activeVerifiedReader.name}（${activeVerifiedReader.unit}）· ${meeting?.info.date || ''}`
+              docPolicy?.watermarkEnabled && meeting
+                ? buildWatermarkText(meeting, activeVerifiedReader)
                 : null
             }
             accessAllowed={Boolean(docAccessEval?.allowed)}

@@ -6,13 +6,18 @@ import {
   ChevronRight,
   Clock,
   Lock,
+  Maximize2,
+  Minimize2,
   RefreshCw,
   ShieldAlert,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { MeetingDocument } from '../types/meeting';
+import {
+  DOCUMENT_CATEGORY_LABELS,
+  type MeetingDocument,
+} from '../types/meeting';
 import { NativeDialog } from './NativeDialog';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -91,16 +96,18 @@ export function SecurePdfViewer({
   const [pageNumber, setPageNumber] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
   const [zoom, setZoom] = useState(1);
+  const [fitMode, setFitMode] = useState<'width' | 'page'>('width');
   const [isLoading, setIsLoading] = useState(false);
   const [isRenderingPage, setIsRenderingPage] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isRevoked, setIsRevoked] = useState(false);
-  const [containerWidth, setContainerWidth] = useState(0);
+  const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const loadingTaskRef = useRef<pdfjsLib.PDFDocumentLoadingTask | null>(null);
   const renderTaskRef = useRef<pdfjsLib.RenderTask | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const titleId = useId();
 
   const wipeCanvasAndDoc = useCallback(() => {
@@ -122,18 +129,23 @@ export function SecurePdfViewer({
     }
   }, []);
 
-  // Measure viewport width for responsive fit-to-width rendering
+  // Measure viewport width & height for responsive fit-to-width / slide fit-to-page rendering
   useEffect(() => {
     if (!open) return;
     const el = viewportRef.current;
     if (!el) return;
-    const updateWidth = () => {
+    const updateSize = () => {
       const rect = el.getBoundingClientRect();
-      if (rect.width > 0) setContainerWidth(Math.floor(rect.width - 24));
+      if (rect.width > 0 && rect.height > 0) {
+        setContainerSize({
+          width: Math.floor(rect.width - 24),
+          height: Math.floor(rect.height - 32),
+        });
+      }
     };
-    updateWidth();
+    updateSize();
     if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(updateWidth);
+    const ro = new ResizeObserver(updateSize);
     ro.observe(el);
     return () => ro.disconnect();
   }, [open]);
@@ -198,6 +210,7 @@ export function SecurePdfViewer({
     setPageNumber(1);
     setTotalPages(0);
     setZoom(1);
+    setFitMode(doc.category === 'slides' ? 'page' : 'width');
 
     void (async () => {
       try {
@@ -244,11 +257,16 @@ export function SecurePdfViewer({
         if (cancelled) return;
 
         const baseViewport = page.getViewport({ scale: 1 });
+        const availW = containerSize.width > 0 ? containerSize.width : 760;
+        const availH = containerSize.height > 0 ? containerSize.height : 560;
         const targetCssWidth = Math.max(
-          280,
-          Math.min(containerWidth > 0 ? containerWidth : 760, 960)
+          260,
+          Math.min(availW, fitMode === 'page' ? 1120 : 960)
         );
-        const fitScale = targetCssWidth / baseViewport.width;
+        const widthFitScale = targetCssWidth / baseViewport.width;
+        const heightFitScale = Math.max(200, availH) / baseViewport.height;
+        const fitScale =
+          fitMode === 'page' ? Math.min(widthFitScale, heightFitScale) : widthFitScale;
         const effectiveScale = fitScale * zoom;
         const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
 
@@ -298,7 +316,34 @@ export function SecurePdfViewer({
         renderTaskRef.current = null;
       }
     };
-  }, [open, pdfDoc, pageNumber, zoom, containerWidth, isRevoked, watermarkText]);
+  }, [open, pdfDoc, pageNumber, zoom, fitMode, containerSize, isRevoked, watermarkText]);
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1 || zoom > 1.05) {
+      touchStartRef.current = null;
+      return;
+    }
+    const t = e.touches[0];
+    touchStartRef.current = { x: t.clientX, y: t.clientY, time: Date.now() };
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || e.changedTouches.length !== 1 || totalPages <= 1) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    const elapsed = Date.now() - start.time;
+    if (elapsed > 650) return;
+    if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      if (dx < 0) {
+        setPageNumber((p) => Math.min(totalPages, p + 1));
+      } else {
+        setPageNumber((p) => Math.max(1, p - 1));
+      }
+    }
+  };
 
   if (!open || !doc) return null;
 
@@ -321,6 +366,11 @@ export function SecurePdfViewer({
                 <Lock className="h-3 w-3" aria-hidden="true" />
                 僅供線上閱讀 · 禁止下載列印
               </span>
+              {doc.category && (
+                <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-medium text-slate-200">
+                  {DOCUMENT_CATEGORY_LABELS[doc.category]}
+                </span>
+              )}
               {!bypassExpiry && expiresAtLabel && (
                 <span className="inline-flex items-center gap-1 text-[11px] text-slate-400 tabular-nums">
                   <Clock className="h-3 w-3" aria-hidden="true" />
@@ -352,7 +402,9 @@ export function SecurePdfViewer({
       {/* Main Canvas Viewport */}
       <div
         ref={viewportRef}
-        className="flex flex-1 flex-col items-center overflow-auto px-3 py-5 sm:px-6"
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        className="flex flex-1 flex-col items-center overflow-auto px-3 py-4 sm:px-6"
       >
         {isRevoked ? (
           <div className="my-auto max-w-md rounded-2xl border border-red-500/30 bg-slate-800/90 p-8 text-center">
@@ -436,8 +488,29 @@ export function SecurePdfViewer({
             </button>
           </div>
 
-          {/* Zoom Controls */}
+          {/* Fit Mode + Zoom Controls */}
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setFitMode((m) => (m === 'page' ? 'width' : 'page'));
+                setZoom(1);
+              }}
+              title={fitMode === 'page' ? '切換為適應寬度捲動' : '切換為投影片整頁適應'}
+              className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 text-xs font-medium text-slate-200 hover:bg-slate-700 whitespace-nowrap"
+            >
+              {fitMode === 'page' ? (
+                <>
+                  <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">整頁適應</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">適應寬度</span>
+                </>
+              )}
+            </button>
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(0.75, Math.round((z - 0.25) * 100) / 100))}

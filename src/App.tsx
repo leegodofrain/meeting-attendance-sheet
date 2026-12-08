@@ -8,6 +8,7 @@ import type {
   CloudSyncConfig,
   MeetingDocAccessPolicy,
   MeetingDocument,
+  MeetingDocumentCategory,
   MeetingInfo,
   MeetingRecord,
   ProxyCheckInInfo,
@@ -33,6 +34,7 @@ import {
   syncDeleteMeetingDoc,
   syncImportAttendees,
   syncUploadMeetingDoc,
+  syncUpdateMeetingDoc,
   syncUpsertAttendee,
   syncUpsertMeeting,
 } from './utils/cloudSync';
@@ -93,6 +95,9 @@ const CloneMeetingModal = lazy(() =>
 );
 const SecurePdfViewer = lazy(() =>
   import('./components/SecurePdfViewer').then((m) => ({ default: m.SecurePdfViewer }))
+);
+const TodayMaterialsView = lazy(() =>
+  import('./components/TodayMaterialsView').then((m) => ({ default: m.TodayMaterialsView }))
 );
 
 const STORAGE_KEY_V2 = 'huiqiantong_meetings_v2';
@@ -1432,7 +1437,7 @@ export default function App() {
   );
 
   const handleUploadDocument = useCallback(
-    async (file: File) => {
+    async (file: File, category: MeetingDocumentCategory = 'attachment') => {
       const buffer = await file.arrayBuffer();
       const { inspectPdfPageCount } = await import('./components/SecurePdfViewer');
       const pageCount = await inspectPdfPageCount(buffer);
@@ -1444,6 +1449,7 @@ export default function App() {
         fileSize: file.size,
         pageCount,
         uploadedAt: formatNowTimestamp(),
+        category,
       };
 
       // Always store in local IndexedDB for local mode & instant preview on current device
@@ -1487,6 +1493,31 @@ export default function App() {
       }
     },
     [activeMeeting.id, cloudConfig, handleCloudWriteError, mutateActiveMeeting, notify, runCloudWrite]
+  );
+
+  const handleUpdateDocumentCategory = useCallback(
+    (docId: string, category: MeetingDocumentCategory) => {
+      const target = (activeMeeting.documents ?? []).find((d) => d.id === docId);
+      if (!target || (target.category ?? 'attachment') === category) return;
+      const updated: MeetingDocument = { ...target, category };
+
+      mutateActiveMeeting((m) => ({
+        ...m,
+        documents: (m.documents ?? []).map((d) => (d.id === docId ? updated : d)),
+      }));
+
+      if (cloudConfig.enabled) {
+        void runCloudWrite(() => syncUpdateMeetingDoc(cloudConfig, activeMeeting.id, updated))
+          .then(() => setLastSyncedAt(formatClockNow()))
+          .catch((err: unknown) => {
+            handleCloudWriteError(
+              err,
+              '雲端更新文件類型失敗（請確認 Power Automate 已設定 update_doc）'
+            );
+          });
+      }
+    },
+    [activeMeeting, cloudConfig, handleCloudWriteError, mutateActiveMeeting, runCloudWrite]
   );
 
   const handleDeleteDocument = useCallback(
@@ -1629,6 +1660,7 @@ export default function App() {
     )?.trim();
     const tabLabels: Record<WorkspaceTab, string> = {
       checkin: '現場簽到',
+      materials: '今日議程與附件',
       setup: '會議與名單設定',
       export: '報表預覽與匯出',
       admin: adminSubTab === 'cloud' ? '雲端連線設定' : '後臺管理',
@@ -1863,6 +1895,7 @@ export default function App() {
   const navItems: Array<{ id: WorkspaceTab; label: string }> = isAdminMode
     ? [
         { id: 'checkin', label: '現場簽到' },
+        { id: 'materials', label: '今日議程與附件' },
         { id: 'setup', label: '會議與名單設定' },
         { id: 'export', label: '報表預覽與匯出' },
         { id: 'admin', label: '後臺管理' },
@@ -1870,6 +1903,7 @@ export default function App() {
       ]
     : [
         { id: 'checkin', label: '現場簽到' },
+        { id: 'materials', label: '今日議程與附件' },
         { id: 'guide', label: '使用手冊' },
       ];
 
@@ -2001,7 +2035,7 @@ export default function App() {
         tabIndex={-1}
         className="mx-auto w-full max-w-[1360px] flex-1 px-4 py-6 focus:outline-none sm:px-6 lg:px-8"
       >
-        {activeTab !== 'admin' && activeTab !== 'guide' && (
+        {activeTab !== 'admin' && activeTab !== 'guide' && activeTab !== 'materials' && (
           <MeetingSwitcherBar
             meetings={meetings}
             activeMeetingId={activeMeeting.id}
@@ -2051,6 +2085,19 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'materials' && (
+            <TodayMaterialsView
+              meetings={meetings}
+              activeMeetingId={activeMeeting.id}
+              onSelectMeeting={setActiveMeetingId}
+              onGoToCheckIn={(id) => {
+                setActiveMeetingId(id);
+                setActiveTab('checkin');
+              }}
+              onLoadDocumentBytes={(m, doc) => handleLoadDocumentBytes(m.id, doc, true)}
+            />
+          )}
+
           {activeTab === 'setup' && isAdminMode && (
             <SetupView
               meeting={meeting}
@@ -2063,6 +2110,7 @@ export default function App() {
               onUpdateAttendee={handleUpdateAttendee}
               onDeleteAttendee={handleDeleteAttendee}
               onUploadDocument={handleUploadDocument}
+              onUpdateDocumentCategory={handleUpdateDocumentCategory}
               onDeleteDocument={handleDeleteDocument}
               onUpdateDocAccess={handleUpdateDocAccess}
               onPreviewDocument={setAdminPreviewDoc}

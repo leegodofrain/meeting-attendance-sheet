@@ -157,7 +157,7 @@ function findColumnIndex(headers: string[], candidates: string[]): number {
 function parseMeetingRows(rows: string[][]): Partial<MeetingInfo> {
   const meeting: Partial<MeetingInfo> = {};
 
-  const fieldMap: Array<[keyof MeetingInfo, string[]]> = [
+  const fieldMap: Array<[Exclude<keyof MeetingInfo, 'agenda'>, string[]]> = [
     ['title', ['會議名稱', '名稱', '主題', 'title', 'meeting']],
     ['date', ['會議日期', '日期', 'date']],
     ['time', ['會議時間', '時間', 'time']],

@@ -1,10 +1,12 @@
 import {
   getAttendeeStatus,
+  type AgendaItem,
   type AttendanceStatus,
   type Attendee,
   type CloudSyncConfig,
   type MeetingDocAccessPolicy,
   type MeetingDocument,
+  type MeetingDocumentCategory,
   type MeetingInfo,
   type MeetingRecord,
 } from '../types/meeting';
@@ -107,6 +109,72 @@ const ALLOWED_FLOW_HOST_SUFFIXES = [
 ];
 
 const CATERING_NOTE_MARKER = '\n---CATERING---\n';
+const AGENDA_NOTE_MARKER = '\n---AGENDA---\n';
+
+function normalizeDocCategory(raw: string): MeetingDocumentCategory {
+  const s = raw.trim().toLowerCase();
+  if (s === 'agenda' || s === '議程' || s === '會議議程') return 'agenda';
+  if (s === 'slides' || s === 'slide' || s === '簡報' || s === '投影片' || s === '簡報投影片') {
+    return 'slides';
+  }
+  return 'attachment';
+}
+
+function parseAgendaJson(raw: string): AgendaItem[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (!Array.isArray(parsed)) return [];
+    const items: AgendaItem[] = [];
+    for (let i = 0; i < parsed.length; i += 1) {
+      const entry = parsed[i];
+      if (!entry || typeof entry !== 'object') continue;
+      const obj = entry as Record<string, unknown>;
+      const topic = typeof obj.topic === 'string' ? obj.topic.trim() : '';
+      if (!topic) continue;
+      const id =
+        typeof obj.id === 'string' && obj.id.trim()
+          ? obj.id.trim()
+          : `ag-${i + 1}-${Math.random().toString(36).slice(2, 6)}`;
+      items.push({
+        id,
+        time: typeof obj.time === 'string' && obj.time.trim() ? obj.time.trim() : undefined,
+        topic,
+        presenter:
+          typeof obj.presenter === 'string' && obj.presenter.trim()
+            ? obj.presenter.trim()
+            : undefined,
+        description:
+          typeof obj.description === 'string' && obj.description.trim()
+            ? obj.description.trim()
+            : undefined,
+        linkedDocId:
+          typeof obj.linkedDocId === 'string' && obj.linkedDocId.trim()
+            ? obj.linkedDocId.trim()
+            : undefined,
+      });
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+function serializeAgendaJson(agenda?: AgendaItem[]): string {
+  if (!agenda || agenda.length === 0) return '';
+  const cleaned = agenda
+    .filter((item) => item.topic.trim().length > 0)
+    .map((item) => ({
+      id: item.id,
+      ...(item.time?.trim() ? { time: item.time.trim() } : {}),
+      topic: item.topic.trim(),
+      ...(item.presenter?.trim() ? { presenter: item.presenter.trim() } : {}),
+      ...(item.description?.trim() ? { description: item.description.trim() } : {}),
+      ...(item.linkedDocId?.trim() ? { linkedDocId: item.linkedDocId.trim() } : {}),
+    }));
+  return cleaned.length > 0 ? JSON.stringify(cleaned) : '';
+}
 
 /**
  * Validates that a Power Automate flow URL uses HTTPS and points to an allowed
@@ -299,6 +367,8 @@ export async function fetchCloudState(config: CloudSyncConfig): Promise<MeetingR
     const fileSize = readNum(row, 'FileSize', 'fileSize', 'Size') ?? 0;
     const pageCount = readNum(row, 'PageCount', 'pageCount');
     const uploadedAt = readStr(row, 'UploadedAt', 'uploadedAt', 'Created') || '';
+    const categoryRaw = readStr(row, 'DocCategory', 'docCategory', 'Category', 'category');
+    const category = categoryRaw ? normalizeDocCategory(categoryRaw) : 'attachment';
 
     const doc: MeetingDocument = {
       id: docId,
@@ -308,6 +378,7 @@ export async function fetchCloudState(config: CloudSyncConfig): Promise<MeetingR
       fileSize,
       pageCount,
       uploadedAt,
+      category,
     };
 
     const docList = documentsByMeeting.get(meetingCode) ?? [];
@@ -390,6 +461,16 @@ export async function fetchCloudState(config: CloudSyncConfig): Promise<MeetingR
 
     let rawNotes = readStr(row, 'Notes', 'notes');
     let cateringInfo = readStr(row, 'CateringInfo', 'cateringInfo').trim();
+    let agendaRaw = readStr(row, 'AgendaJson', 'agendaJson', 'Agenda').trim();
+
+    const agendaMarkerIdx = rawNotes.indexOf(AGENDA_NOTE_MARKER);
+    if (agendaMarkerIdx >= 0) {
+      if (!agendaRaw) {
+        agendaRaw = rawNotes.slice(agendaMarkerIdx + AGENDA_NOTE_MARKER.length).trim();
+      }
+      rawNotes = rawNotes.slice(0, agendaMarkerIdx);
+    }
+
     const cateringMarkerIdx = rawNotes.indexOf(CATERING_NOTE_MARKER);
     if (cateringMarkerIdx >= 0) {
       if (!cateringInfo) {
@@ -397,6 +478,8 @@ export async function fetchCloudState(config: CloudSyncConfig): Promise<MeetingR
       }
       rawNotes = rawNotes.slice(0, cateringMarkerIdx);
     }
+
+    const agendaItems = parseAgendaJson(agendaRaw);
 
     const info: MeetingInfo = {
       title: readStr(row, 'Title', 'title') || '未命名會議',
@@ -407,6 +490,7 @@ export async function fetchCloudState(config: CloudSyncConfig): Promise<MeetingR
       organizer: readStr(row, 'Organizer', 'organizer'),
       notes: rawNotes,
       cateringInfo: cateringInfo || undefined,
+      agenda: agendaItems.length > 0 ? agendaItems : undefined,
     };
 
     const docEnabledRaw = readStr(row, 'DocAccessEnabled', 'docAccessEnabled').toLowerCase();
@@ -492,9 +576,14 @@ export async function syncUpsertMeeting(
 ): Promise<number | undefined> {
   const policy = getEffectiveDocAccessPolicy(meeting);
   const trimmedCatering = meeting.info.cateringInfo?.trim() ?? '';
-  const packedNotes = trimmedCatering
-    ? `${meeting.info.notes}${CATERING_NOTE_MARKER}${trimmedCatering}`
-    : meeting.info.notes;
+  const agendaJson = serializeAgendaJson(meeting.info.agenda);
+  let packedNotes = meeting.info.notes;
+  if (trimmedCatering) {
+    packedNotes = `${packedNotes}${CATERING_NOTE_MARKER}${trimmedCatering}`;
+  }
+  if (agendaJson) {
+    packedNotes = `${packedNotes}${AGENDA_NOTE_MARKER}${agendaJson}`;
+  }
   const res = await postWriteAction(config, {
     action: 'upsert_meeting',
     spItemId: meeting.spItemId ?? 0,
@@ -508,6 +597,7 @@ export async function syncUpsertMeeting(
       Organizer: meeting.info.organizer,
       Notes: packedNotes,
       CateringInfo: trimmedCatering,
+      AgendaJson: agendaJson,
       DocAccessEnabled: policy.enabled ? 'true' : 'false',
       DocAccessEnd: policy.accessEnd ?? '',
       DocWatermarkEnabled: policy.watermarkEnabled ? 'true' : 'false',
@@ -623,10 +713,29 @@ export async function syncUploadMeetingDoc(
       FileSize: doc.fileSize,
       PageCount: doc.pageCount ?? 0,
       UploadedAt: doc.uploadedAt,
+      DocCategory: doc.category ?? 'attachment',
     },
     contentBase64,
   });
   return readNum(res, 'spItemId', 'ID', 'id');
+}
+
+export async function syncUpdateMeetingDoc(
+  config: CloudSyncConfig,
+  meetingCode: string,
+  doc: MeetingDocument
+): Promise<void> {
+  await postWriteAction(config, {
+    action: 'update_doc',
+    spItemId: doc.spItemId ?? 0,
+    meetingCode,
+    doc: {
+      DocId: doc.id,
+      MeetingCode: meetingCode,
+      Title: doc.title,
+      DocCategory: doc.category ?? 'attachment',
+    },
+  });
 }
 
 export async function syncDeleteMeetingDoc(

@@ -1,6 +1,6 @@
 # 產品需求規格書（PRD）— 會簽通（會議手寫簽到系統）
 
-> **文件版本**：v2.12（全介面精簡化與 `InfoTip` 懸停說明元件）  
+> **文件版本**：v2.13（會議議程編輯、PDF 文件分類、手機三頁籤與公開「今日議程與附件」入口）  
 > **最後更新日期**：2026-12-08  
 > **產品名稱**：會簽通 — 會議手寫簽到系統（Meeting Attendance Sheet）  
 > **專案代號**：`meeting-attendance-sheet`
@@ -117,6 +117,8 @@ flowchart LR
 | `src/components/CloneMeetingModal.tsx` | 例行會議一鍵複製對話框（自訂新會議名稱／日期／時間、可選是否帶入上次現場補登人員、自動清空舊簽名與狀態）。 |
 | `src/utils/attendanceStats.ts` | 零相依出席統計純函式（`computeAttendanceStats`、`computeUnitStats`），獨立拆分避免首屏載入 `xlsx` 套件。 |
 | `src/components/NativeDialog.tsx` | 通用原生 `<dialog>` 彈窗封裝（`showModal()` Top-layer、防背景捲動穿透、跨瀏覽器輕觸外部關閉降級）。 |
+| `src/components/MeetingMaterialsPanel.tsx` | 議程時間軸（`AgendaTimelinePanel`）與依分類分組、簽名解鎖閘門之附件清單（`DocumentsGatePanel`）共用元件，含已驗證讀者 `sessionStorage` 工具與浮水印文字產生。 |
+| `src/components/TodayMaterialsView.tsx` | 公開「今日議程與附件」分頁（自動帶入今日會議、多場切換、議程免簽名、PDF 簽名後解鎖）。 |
 | `src/components/InfoTip.tsx` | 輕量懸停／聚焦說明元件（滑鼠移入、鍵盤聚焦或觸控點擊時才浮現說明氣泡，保持各頁面介面極簡俐落）。 |
 | `src/components/ConfirmDialog.tsx` | 通用無障礙確認對話框（支援 ESC 關閉、危險操作預設聚焦取消鈕與紅色樣式）。 |
 
@@ -308,6 +310,14 @@ flowchart TD
    - 啟用浮水印時，將半透明斜紋字樣（`僅供會議線上閱讀 · 姓名（單位）· 日期`）**直接繪製於 `<canvas>` 像素層**，無法透過修改 DOM 移除。
    - 閱讀期間每秒比對系統時間與 `accessAllowed` 狀態，一旦逾時或被承辦人關閉立即銷毀 PDF 物件並清空畫布像素；雲端模式並由 Power Automate `get_doc` 於伺服器端再次驗證期限，逾期直接回傳 HTTP `403`（`CloudDocExpiredError`）。
 
+### FR-09A：會議議程與「今日議程與附件」行動閱讀（`SetupView` / `SelfCheckInView` / `TodayMaterialsView`）
+1. **結構化會議議程編輯（`SetupView`）**：承辦人可逐項新增／編輯／上下調整順序／刪除議程（`時間段`、`議程項目＊`、`報告人／單位`、`摘要備註`），並可選擇關聯該場已上傳的 PDF；議程存入 `MeetingInfo.agenda`，雲端同步至 SharePoint `Meetings.AgendaJson`（未建欄時降級寫入 `Notes` 的 `---AGENDA---` 標記）。
+2. **PDF 文件分類**：上傳時可選 `簡報投影片`／`會議附件`／`會議議程 PDF`（`MeetingDocument.category`），清單內可隨時改分類（雲端呼叫 Write Flow `update_doc`），分類存入 `MeetingDocs.DocCategory`。承辦人仍以 PDF 為唯一上傳格式。
+3. **解鎖規則**：**議程文字免簽名即可閱讀**；所有 PDF（議程 PDF、投影片、附件，含議程項目關聯之文件）須完成手寫簽到（或於已簽到名單選取本人）後，且在存取期限內方可於防下載閱讀器開啟。
+4. **手機掃碼頁三頁籤（`SelfCheckInView`）**：`手寫簽到`｜`會議議程`｜`附件投影片`；附件頁依分類分組；簽到成功回執提供「閱讀會議附件與投影片」與「查看會議議程」捷徑。共用邏輯抽離於 `MeetingMaterialsPanel.tsx`（`AgendaTimelinePanel`、`DocumentsGatePanel`）。
+5. **公開「今日議程與附件」分頁（`TodayMaterialsView`）**：簽到模式與管理模式導覽列皆新增此分頁（供主網址／iOS 加入主畫面的網頁 App 使用）；自動帶出今日會議（同日多場可下拉切換，亦可切換其他啟用中會議），分「會議議程」與「附件與投影片」兩子分頁，規則同第 3 點，並提供「前往簽到」捷徑。
+6. **閱讀器強化（`SecurePdfViewer`）**：分類為投影片時預設「整頁適應」，亦可切換「適應寬度」；手機單指左右滑動換頁（放大後停用以免與捲動衝突）；仍維持純畫布渲染、無下載／列印、畫布浮水印與逾期即時清空。
+
 ### FR-10：SharePoint 雲端同步與初始化公司通行碼驗證（`CloudSyncView` / `PasscodeInitModal`）
 1. **URL 預設常數優先順序**：
    1. 本機進階設定覆寫值（`config.readUrl` / `config.writeUrl`，若與預設相同則正規化為空字串 `''`，確保未來更新預設常數時裝置自動跟進）
@@ -444,6 +454,7 @@ export interface CloudSyncConfig {
 | `DocWatermarkEnabled` | 單行文字 | 是否於文件疊加個人浮水印（`'true'` / `'false'`） |
 | `MeetingStatus` | 單行文字 | 選填：`'active'`（啟用）／`'archived'`（後臺封存） |
 | `CreatedAt` / `UpdatedAt` | 單行文字 | 選填：建立與最後異動時間（未建立時自動讀取 SharePoint 內建 `Created` / `Modified`） |
+| `AgendaJson` | 多行純文字 | 選填：結構化會議議程 JSON 陣列（`id`、`time`、`topic`、`presenter`、`description`、`linkedDocId`）；未建欄位時自動以 `Notes` 內 `---AGENDA---` 標記降級備份 |
 
 #### 清單 B：`Attendees`（人員與簽到紀錄）
 | 內部欄名 | SharePoint 類型 | 用途 |
@@ -471,6 +482,7 @@ export interface CloudSyncConfig {
 | `FileSize` | 數字 | 檔案大小（Bytes） |
 | `PageCount` | 數字 | PDF 總頁數 |
 | `UploadedAt` | 單行文字 | 上傳時間（`YYYY-MM-DD HH:mm:ss`） |
+| `DocCategory` | 單行文字 | 文件分類：`agenda`（會議議程 PDF）／`slides`（簡報投影片）／`attachment`（會議附件，預設） |
 
 ---
 
@@ -504,7 +516,8 @@ export interface CloudSyncConfig {
 | `upsert_attendee` | `spItemId`（0 表新增）, `attendee: { AttendeeCode, MeetingCode, Title, Unit, JobTitle, CheckStatus, StatusNote, CheckedInAt, SignatureData, IsWalkIn }` | 涵蓋手寫簽到、請假、未到、事由更新、編輯與現場補登；回傳 `{ ok: true, spItemId }`。 |
 | `import_attendees` | `meetingCode`, `mode`（`replace` \| `append`）, `attendees: [...]` | 若 `mode === 'replace'` 先刪除該會議舊名單，再逐筆建立新名單。 |
 | `delete_attendee` | `spItemId`, `meetingCode`, `attendeeCode` | 依 `spItemId` 刪除 `Attendees` 項目。 |
-| `upload_doc` | `meetingCode`, `doc: { DocId, MeetingCode, Title, FileName, FileSize, PageCount, UploadedAt }`, `contentBase64` | 將 Base64 轉二進位存入 `MeetingDocs` 文件庫並更新屬性，回傳 `{ ok: true, spItemId }`。 |
+| `update_doc` | `spItemId`, `meetingCode`, `doc: { DocId, MeetingCode, Title, DocCategory }` | 更新 `MeetingDocs` 檔案的顯示名稱與分類，回傳 `{ ok: true }`。 |
+| `upload_doc` | `meetingCode`, `doc: { DocId, MeetingCode, Title, FileName, FileSize, PageCount, UploadedAt, DocCategory }`, `contentBase64` | 將 Base64 轉二進位存入 `MeetingDocs` 文件庫並更新屬性，回傳 `{ ok: true, spItemId }`。 |
 | `delete_doc` | `spItemId`, `meetingCode`, `docId`, `fileName` | 依 `spItemId` 刪除 `MeetingDocs` 檔案。 |
 | `get_doc` | `spItemId`, `meetingCode`, `docId`, `fileName` | 伺服器端先檢查 `DocAccessEnabled` 與 `DocAccessEnd`：若已關閉或逾時回傳 HTTP `403`；有效則回傳 `{ ok: true, contentBase64 }` 或 SharePoint 原生 `{ fileContent: { $content } }`。 |
 
