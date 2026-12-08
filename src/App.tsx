@@ -1544,8 +1544,13 @@ export default function App() {
   );
 
   const handleLoadDocumentBytes = useCallback(
-    async (meetingCode: string, doc: MeetingDocument, allowLocalFallback = true): Promise<ArrayBuffer> => {
-      // In cloud mode for attendees (allowLocalFallback=false), always fetch from Power Automate so server-side expiry is enforced
+    async (
+      meetingCode: string,
+      doc: MeetingDocument,
+      allowLocalFallback = true,
+      allowExpiredLocalFallback = false
+    ): Promise<ArrayBuffer> => {
+      // In cloud mode for attendees (allowExpiredLocalFallback=false), always enforce server-side expiry
       if (cloudConfig.enabled) {
         try {
           return await fetchCloudMeetingDocBytes(cloudConfig, meetingCode, doc);
@@ -1555,6 +1560,10 @@ export default function App() {
             throw err;
           }
           if (err instanceof CloudDocExpiredError) {
+            if (allowExpiredLocalFallback) {
+              const localBytes = await loadLocalDocBinary(doc.id);
+              if (localBytes) return localBytes;
+            }
             throw err;
           }
           // Fall back to local IndexedDB if uploader is previewing locally before configuring Power Automate get_doc
@@ -2243,7 +2252,7 @@ export default function App() {
           <SecurePdfViewer
             open={Boolean(adminPreviewDoc)}
             doc={adminPreviewDoc}
-            loadBytes={(doc) => handleLoadDocumentBytes(activeMeeting.id, doc, true)}
+            loadBytes={(doc) => handleLoadDocumentBytes(activeMeeting.id, doc, true, true)}
             watermarkText={
               docAccess.watermarkEnabled
                 ? `僅供會議線上閱讀 · 承辦人預覽（${meeting.organizer || '主辦單位'}）· ${meeting.date || ''}`

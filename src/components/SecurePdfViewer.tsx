@@ -108,6 +108,13 @@ export function SecurePdfViewer({
   const loadingTaskRef = useRef<pdfjsLib.PDFDocumentLoadingTask | null>(null);
   const renderTaskRef = useRef<pdfjsLib.RenderTask | null>(null);
   const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const loadBytesRef = useRef(loadBytes);
+  loadBytesRef.current = loadBytes;
+  const docRef = useRef(doc);
+  docRef.current = doc;
+  const accessStateRef = useRef({ accessAllowed, expiresAtMs });
+  accessStateRef.current = { accessAllowed, expiresAtMs };
+  const docId = doc?.id ?? null;
   const titleId = useId();
 
   const wipeCanvasAndDoc = useCallback(() => {
@@ -191,14 +198,16 @@ export function SecurePdfViewer({
     return () => window.clearInterval(timer);
   }, [open, bypassExpiry, accessAllowed, expiresAtMs, wipeCanvasAndDoc]);
 
-  // Load PDF bytes into pdfjs when viewer opens
+  // Load PDF bytes into pdfjs ONCE per (open, doc.id) so background polling / re-renders never cancel in-flight fetches
   useEffect(() => {
-    if (!open || !doc) {
+    const currentDoc = docRef.current;
+    if (!open || !docId || !currentDoc) {
       wipeCanvasAndDoc();
       return;
     }
 
-    if (!bypassExpiry && (!accessAllowed || (expiresAtMs !== null && Date.now() > expiresAtMs))) {
+    const { accessAllowed: allowedNow, expiresAtMs: expNow } = accessStateRef.current;
+    if (!bypassExpiry && (!allowedNow || (expNow !== null && Date.now() > expNow))) {
       setIsRevoked(true);
       wipeCanvasAndDoc();
       return;
@@ -210,11 +219,11 @@ export function SecurePdfViewer({
     setPageNumber(1);
     setTotalPages(0);
     setZoom(1);
-    setFitMode(doc.category === 'slides' ? 'page' : 'width');
+    setFitMode(currentDoc.category === 'slides' ? 'page' : 'width');
 
     void (async () => {
       try {
-        const buffer = await loadBytes(doc);
+        const buffer = await loadBytesRef.current(currentDoc);
         if (cancelled) return;
         const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer.slice(0)) });
         loadingTaskRef.current = loadingTask;
@@ -228,7 +237,7 @@ export function SecurePdfViewer({
       } catch (err) {
         if (cancelled) return;
         const msg = err instanceof Error ? err.message : '無法載入此 PDF 文件';
-        if (msg.includes('存取權限已關閉') || msg.includes('超過期限')) {
+        if (!bypassExpiry && (msg.includes('存取權限已關閉') || msg.includes('超過期限'))) {
           setIsRevoked(true);
         } else {
           setErrorMessage(msg);
@@ -242,7 +251,7 @@ export function SecurePdfViewer({
       cancelled = true;
       wipeCanvasAndDoc();
     };
-  }, [open, doc, loadBytes, bypassExpiry, accessAllowed, expiresAtMs, wipeCanvasAndDoc]);
+  }, [open, docId, bypassExpiry, wipeCanvasAndDoc]);
 
   // Render active page onto Canvas with HiDPI scaling + baked watermark
   useEffect(() => {
