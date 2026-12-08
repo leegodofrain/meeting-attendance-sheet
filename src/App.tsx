@@ -1678,18 +1678,18 @@ export default function App() {
 
     if (viewMode === 'self_checkin') {
       document.title = meetingTitle
-        ? `手機自助簽到｜${meetingTitle} — 會簽通`
-        : '手機自助簽到 — 會簽通';
+        ? `手機自助簽到｜${meetingTitle} — 玄墨議錄`
+        : '手機自助簽到 — 玄墨議錄';
     } else if (viewMode === 'tablet_kiosk') {
       document.title = meetingTitle
-        ? `公用平板簽到｜${meetingTitle} — 會簽通`
-        : '公用平板簽到 — 會簽通';
+        ? `公用平板簽到｜${meetingTitle} — 玄墨議錄`
+        : '公用平板簽到 — 玄墨議錄';
     } else {
       const prefix = tabLabels[activeTab];
       document.title =
         meetingTitle && activeTab !== 'admin' && activeTab !== 'guide'
-          ? `${prefix}｜${meetingTitle} — 會簽通`
-          : `${prefix} — 會簽通`;
+          ? `${prefix}｜${meetingTitle} — 玄墨議錄`
+          : `${prefix} — 玄墨議錄`;
     }
   }, [viewMode, activeTab, adminSubTab, activeMeeting.info.title, lockedMeeting?.info.title]);
 
@@ -1936,7 +1936,7 @@ export default function App() {
               onClick={() => setActiveTab('checkin')}
               className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1e3a5f]"
             >
-              會簽通
+              玄墨議錄
             </button>
             <span
               className={`rounded-md px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${

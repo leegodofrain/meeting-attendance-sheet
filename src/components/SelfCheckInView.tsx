@@ -301,7 +301,7 @@ export function SelfCheckInView({
               <Smartphone className="h-4 w-4" aria-hidden="true" />
             </span>
             <div>
-              <p className="text-sm font-bold leading-tight text-slate-900">會簽通 · 手機自助簽到</p>
+              <p className="text-sm font-bold leading-tight text-slate-900">玄墨議錄 · 手機自助簽到</p>
               <p className={`text-[11px] ${!isOnline ? 'font-semibold text-amber-700' : 'text-slate-500'}`}>
                 {!isOnline
                   ? '目前離線 · 簽名自動暫存本機'

@@ -704,7 +704,7 @@ export async function exportAllMeetingsSummaryExcel(meetings: MeetingRecord[]): 
     });
 
   const summaryRows: Array<Array<string | number>> = [
-    ['會簽通 — 全系統使用統計總覽'],
+    ['玄墨議錄 — 全系統使用統計總覽'],
     ['匯出時間', nowStr],
     [],
     ['項目', '統計數值'],
@@ -730,5 +730,5 @@ export async function exportAllMeetingsSummaryExcel(meetings: MeetingRecord[]): 
   const dateTag = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(
     today.getDate()
   ).padStart(2, '0')}`;
-  await downloadWorkbook(wb, `會簽通_全系統會議紀錄總表_${dateTag}.xlsx`);
+  await downloadWorkbook(wb, `玄墨議錄_全系統會議紀錄總表_${dateTag}.xlsx`);
 }

@@ -165,7 +165,7 @@ export function MeetingQrModal({
       ctx.font = '600 28px "Noto Sans TC", "Microsoft JhengHei", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(
-        qrMode === 'self_checkin' ? '會簽通 · 手機掃碼自助簽到' : '會簽通 · 公用平板簽到模式',
+        qrMode === 'self_checkin' ? '玄墨議錄 · 手機掃碼自助簽到' : '玄墨議錄 · 公用平板簽到模式',
         w / 2,
         104
       );
@@ -305,7 +305,7 @@ export function MeetingQrModal({
           </div>
         </div>
 
-        <p className="font-mono text-xs text-slate-400">會簽通 · {meeting.id}</p>
+        <p className="font-mono text-xs text-slate-400">玄墨議錄 · {meeting.id}</p>
         </div>
       </NativeDialog>
     );

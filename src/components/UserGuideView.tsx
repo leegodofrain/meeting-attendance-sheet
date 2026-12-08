@@ -162,10 +162,10 @@ export function UserGuideView({
             <div className="max-w-2xl">
               <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-[11px] font-semibold tracking-wide text-sky-100">
                 <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                會簽通 · 全角色圖文操作手冊
+                玄墨議錄 · 全角色圖文操作手冊
               </div>
               <h1 className="mt-3 text-2xl font-bold tracking-tight sm:text-3xl">
-                3 分鐘快速上手「會簽通」會議手寫簽到系統
+                3 分鐘快速上手「玄墨議錄」會議手寫簽到系統
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-slate-200">
                 本手冊依「會議承辦人」、「現場工作人員」與「與會同仁」三種角色圖解說明，涵蓋會前名單與文件設定、手機掃碼與公用平板簽到、代理出席、斷網離線暫存補傳、餐飲資訊與會後 PDF／Excel 歸檔。
@@ -242,7 +242,7 @@ export function UserGuideView({
             <svg
               viewBox="0 0 960 235"
               role="img"
-              aria-label="會簽通系統全景流程圖：會前準備、現場三軌簽到、雲端同步、會後歸檔"
+              aria-label="玄墨議錄系統全景流程圖：會前準備、現場三軌簽到、雲端同步、會後歸檔"
               className="mx-auto h-auto w-full min-w-[680px] max-w-[960px]"
             >
               <defs>
@@ -1051,12 +1051,12 @@ export function UserGuideView({
             <div className="flex items-center gap-3">
               <img
                 src="./icons/icon-192.png"
-                alt="會簽通 App 圖示"
+                alt="玄墨議錄 App 圖示"
                 className="h-11 w-11 shrink-0 rounded-2xl border border-slate-200 shadow-xs"
               />
               <div>
                 <h2 className="text-base font-bold text-slate-900">
-                  將「會簽通」加入主畫面（存成手機／iPad 桌面 App）
+                  將「玄墨議錄」加入主畫面（存成手機／iPad 桌面 App）
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
                   免去 App Store 下載！存到桌面後即享全螢幕無網址列體驗，且支援斷網從桌面直接啟動
@@ -1076,7 +1076,7 @@ export function UserGuideView({
                 className="no-print inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#1e3a5f] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#152a46] whitespace-nowrap"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                一鍵安裝會簽通 App
+                一鍵安裝玄墨議錄 App
               </button>
             ) : null}
           </div>
@@ -1094,7 +1094,7 @@ export function UserGuideView({
                     1
                   </span>
                   <span>
-                    以 <strong>Safari</strong> 開啟會簽通網址，點擊工具列的「
+                    以 <strong>Safari</strong> 開啟玄墨議錄網址，點擊工具列的「
                     <Share className="mx-0.5 inline h-3.5 w-3.5 text-[#1e3a5f]" aria-hidden="true" />
                     <strong>分享</strong>」圖示。
                   </span>
@@ -1114,7 +1114,7 @@ export function UserGuideView({
                     3
                   </span>
                   <span>
-                    確認名稱為「<strong>會簽通</strong>」並開啟「<strong>打開為網頁 App</strong>」開關後按右上角「<strong>新增</strong>」，桌面即出現專屬全螢幕 App 圖示！
+                    確認名稱為「<strong>玄墨議錄</strong>」並開啟「<strong>打開為網頁 App</strong>」開關後按右上角「<strong>新增</strong>」，桌面即出現專屬全螢幕 App 圖示！
                   </span>
                 </li>
               </ol>
@@ -1132,7 +1132,7 @@ export function UserGuideView({
                     1
                   </span>
                   <span>
-                    以 <strong>Chrome</strong> 或 <strong>Edge</strong> 開啟會簽通網址。
+                    以 <strong>Chrome</strong> 或 <strong>Edge</strong> 開啟玄墨議錄網址。
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
