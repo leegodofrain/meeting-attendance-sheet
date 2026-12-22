@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, Cloud, Database, Lock, ShieldCheck } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Cloud, Database, Lock, PenTool, ShieldCheck } from 'lucide-react';
 import type {
   AppViewMode,
   AttendanceStatus,
@@ -2232,6 +2232,20 @@ export default function App() {
           )}
         </Suspense>
       </main>
+
+      <footer className="no-print safe-bottom mt-auto border-t border-slate-200/70 bg-white/60 py-3">
+        <div className="mx-auto flex max-w-[1360px] items-center justify-center gap-2 px-4 text-slate-400">
+          <PenTool className="h-3.5 w-3.5 shrink-0 text-[#1e3a5f]/70" aria-hidden="true" />
+          <span className="text-[11px] font-medium tracking-wide text-slate-400">玄墨</span>
+          <span className="text-slate-300" aria-hidden="true">·</span>
+          <span
+            className="text-[15px] leading-none text-slate-500"
+            style={{ fontFamily: "'Dancing Script', 'Segoe Script', 'Bradley Hand', cursive" }}
+          >
+            Crafted by Lee YU CHUN
+          </span>
+        </div>
+      </footer>
 
       {showQrModal && (
         <Suspense fallback={null}>

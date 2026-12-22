@@ -9,6 +9,7 @@ import {
   ListOrdered,
   Lock,
   PenLine,
+  PenTool,
   RefreshCw,
   Search,
   Smartphone,
@@ -1073,6 +1074,20 @@ export function SelfCheckInView({
           </div>
         )}
       </main>
+
+      <footer className="no-print safe-bottom mt-auto border-t border-slate-200/70 bg-white/60 py-2.5">
+        <div className="mx-auto flex max-w-lg items-center justify-center gap-1.5 px-4 text-slate-400">
+          <PenTool className="h-3 w-3 shrink-0 text-[#1e3a5f]/70" aria-hidden="true" />
+          <span className="text-[11px] font-medium tracking-wide text-slate-400">玄墨</span>
+          <span className="text-slate-300" aria-hidden="true">·</span>
+          <span
+            className="text-[14px] leading-none text-slate-500"
+            style={{ fontFamily: "'Dancing Script', 'Segoe Script', 'Bradley Hand', cursive" }}
+          >
+            Crafted by Lee YU CHUN
+          </span>
+        </div>
+      </footer>
 
       <ConfirmDialog
         open={confirmReSign}
