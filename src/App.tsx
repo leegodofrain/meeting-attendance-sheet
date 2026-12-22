@@ -1934,9 +1934,16 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('checkin')}
-              className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1e3a5f]"
+              title="玄墨議錄"
+              aria-label="玄墨議錄，返回現場簽到"
+              className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#1e3a5f] p-[2.5px] shadow-xs transition-colors hover:bg-[#152a46] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1e3a5f]"
             >
-              玄墨議錄
+              <span
+                className="flex h-full w-full items-center justify-center rounded-[5px] border border-white/60 text-base font-bold leading-none text-white"
+                style={{ fontFamily: "'DFKai-SB', 'BiauKai', 'Noto Serif TC', serif" }}
+              >
+                墨
+              </span>
             </button>
             <span
               className={`rounded-md px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${
