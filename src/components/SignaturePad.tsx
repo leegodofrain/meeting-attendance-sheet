@@ -172,16 +172,21 @@ export const SignaturePad = forwardRef<SignaturePadHandle, SignaturePadProps>(
     const exportPngDataUrl = useCallback((): string | null => {
       if (strokesRef.current.length === 0) return null;
 
-      // Render onto a dedicated clean high-res canvas and tightly crop to ink bounds
-      const exportW = 900;
-      const exportH = 380;
+      // Preserve the exact live signing canvas aspect ratio so phone/tablet/desktop
+      // signatures never get stretched horizontally or squished vertically.
+      const liveRect = canvasRef.current?.getBoundingClientRect();
+      const liveW = liveRect && liveRect.width > 40 ? liveRect.width : 600;
+      const liveH = liveRect && liveRect.height > 40 ? liveRect.height : 250;
+      const exportW = Math.min(1080, Math.max(720, Math.round(liveW * 2)));
+      const exportH = Math.max(200, Math.round(exportW * (liveH / liveW)));
+
       const off = document.createElement('canvas');
       off.width = exportW;
       off.height = exportH;
       const ctx = off.getContext('2d');
       if (!ctx) return null;
 
-      const scaleFactor = 1.45;
+      const scaleFactor = exportW / liveW;
       for (const stroke of strokesRef.current) {
         drawStroke(
           ctx,
@@ -191,7 +196,7 @@ export const SignaturePad = forwardRef<SignaturePadHandle, SignaturePadProps>(
         );
       }
 
-      // Compute tight ink bounding box so signature is well-proportioned in PDF table
+      // Compute tight ink bounding box so signature sits cleanly in receipts & PDF table
       const imgData = ctx.getImageData(0, 0, exportW, exportH).data;
       let minX = exportW;
       let minY = exportH;
@@ -214,33 +219,38 @@ export const SignaturePad = forwardRef<SignaturePadHandle, SignaturePadProps>(
 
       if (!found) return null;
 
-      const pad = 20;
+      const pad = 24;
       const cropX = Math.max(0, minX - pad);
       const cropY = Math.max(0, minY - pad);
       const cropW = Math.min(exportW - cropX, maxX - minX + pad * 2);
       const cropH = Math.min(exportH - cropY, maxY - minY + pad * 2);
 
-      // Keep minimum aspect bounds and cap width at 480px so SharePoint multi-line text (<64KB) stores every signature cleanly
-      const rawW = Math.max(cropW, 140);
-      const rawH = Math.max(cropH, 60);
-      const maxOutW = 480;
-      const outScale = rawW > maxOutW ? maxOutW / rawW : 1;
-      const finalW = Math.round(rawW * outScale);
-      const finalH = Math.round(rawH * outScale);
+      // Render at full unscaled crispness; only step down if an unusually dense drawing
+      // approaches SharePoint's 63,999-character multi-line text field limit.
+      const MAX_SP_DATAURL_CHARS = 58000;
+      const renderAtScale = (scale: number): string | null => {
+        const finalW = Math.max(1, Math.round(cropW * scale));
+        const finalH = Math.max(1, Math.round(cropH * scale));
+        const cropped = document.createElement('canvas');
+        cropped.width = finalW;
+        cropped.height = finalH;
+        const cctx = cropped.getContext('2d');
+        if (!cctx) return null;
+        cctx.imageSmoothingEnabled = true;
+        cctx.imageSmoothingQuality = 'high';
+        cctx.drawImage(off, cropX, cropY, cropW, cropH, 0, 0, finalW, finalH);
+        return cropped.toDataURL('image/png');
+      };
 
-      const cropped = document.createElement('canvas');
-      cropped.width = finalW;
-      cropped.height = finalH;
-      const cctx = cropped.getContext('2d');
-      if (!cctx) return null;
+      for (const scale of [1, 0.8, 0.65, 0.5]) {
+        const dataUrl = renderAtScale(scale);
+        if (!dataUrl) return null;
+        if (dataUrl.length <= MAX_SP_DATAURL_CHARS || scale === 0.5) {
+          return dataUrl;
+        }
+      }
 
-      const drawW = Math.round(cropW * outScale);
-      const drawH = Math.round(cropH * outScale);
-      const offsetX = Math.round((finalW - drawW) / 2);
-      const offsetY = Math.round((finalH - drawH) / 2);
-      cctx.drawImage(off, cropX, cropY, cropW, cropH, offsetX, offsetY, drawW, drawH);
-
-      return cropped.toDataURL('image/png');
+      return null;
     }, [drawStroke]);
 
     useImperativeHandle(
