@@ -2421,6 +2421,7 @@ export default function App() {
           {activeTab === 'guide' && (
             <UserGuideView
               isAdminMode={isAdminMode}
+              isSuperAdmin={tenantInfo?.role === 'super_admin'}
               onNavigate={handleSafeNavigateTab}
               onOpenAdminUnlock={() => handleRequestAdminAccess({ tab: 'admin', subTab: 'records' })}
             />

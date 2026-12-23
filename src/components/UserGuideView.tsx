@@ -40,6 +40,7 @@ interface BeforeInstallPromptEvent extends Event {
 
 interface UserGuideViewProps {
   isAdminMode?: boolean;
+  isSuperAdmin?: boolean;
   onNavigate: (tab: WorkspaceTab, subTab?: 'records' | 'cloud') => void;
   onOpenAdminUnlock?: () => void;
 }
@@ -117,6 +118,7 @@ const FAQ_LIST: FaqItem[] = [
 
 export function UserGuideView({
   isAdminMode = false,
+  isSuperAdmin = false,
   onNavigate,
   onOpenAdminUnlock,
 }: UserGuideViewProps) {
@@ -1050,8 +1052,8 @@ export function UserGuideView({
         </section>
       )}
 
-      {/* Multi-Department Sharing & Onboarding Guide */}
-      {showSection(['organizer']) && (
+      {/* Multi-Department Sharing & Onboarding Guide (Super Admin only) */}
+      {isSuperAdmin && showSection(['organizer']) && (
         <section className="print-avoid-break rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
             <div className="flex items-start gap-3">
