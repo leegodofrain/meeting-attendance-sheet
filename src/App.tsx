@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Cloud, Database, Lock, PenTool, ShieldCheck } from 'lucide-react';
-import type {
-  AppViewMode,
+import {
+  getAttendeeStatus,
+  type AppViewMode,
   AttendanceStatus,
   Attendee,
   CheckInSyncResult,
@@ -1164,30 +1165,66 @@ export default function App() {
 
   const handleMarkStatus = useCallback(
     (attendeeId: string, status: 'leave' | 'absent', note?: string) => {
-      const timestamp = formatNowTimestamp();
       const target = activeMeeting.attendees.find((a) => a.id === attendeeId);
       if (!target) return;
 
-      const updated: Attendee = {
-        ...target,
-        checkedIn: false,
-        status,
-        statusNote:
-          note !== undefined ? note : target.status === status ? target.statusNote : undefined,
-        checkedInAt: timestamp,
-        signatureDataUrl: undefined,
-        proxyName: undefined,
-        proxyTitle: undefined,
+      const applyMark = () => {
+        const timestamp = formatNowTimestamp();
+        const updated: Attendee = {
+          ...target,
+          checkedIn: false,
+          status,
+          statusNote:
+            note !== undefined ? note : target.status === status ? target.statusNote : undefined,
+          checkedInAt: timestamp,
+          signatureDataUrl: undefined,
+          proxyName: undefined,
+          proxyTitle: undefined,
+        };
+
+        mutateActiveMeeting((m) => ({
+          ...m,
+          attendees: m.attendees.map((a) => (a.id === attendeeId ? updated : a)),
+        }));
+        notify(`已將「${target.name}」標記為${status === 'leave' ? '請假' : '未到'}`);
+        void pushAttendeeToCloud(activeMeeting.id, updated);
       };
 
-      mutateActiveMeeting((m) => ({
-        ...m,
-        attendees: m.attendees.map((a) => (a.id === attendeeId ? updated : a)),
-      }));
-      notify(`已將「${target.name}」標記為${status === 'leave' ? '請假' : '未到'}`);
-      void pushAttendeeToCloud(activeMeeting.id, updated);
+      // Anti-overwrite safeguard: when local status is not checked_in (so no overwrite confirmation was shown),
+      // verify against cloud first so a stale desktop tab cannot accidentally wipe a fresh tablet/phone signature.
+      const wasLocallyCheckedIn = getAttendeeStatus(target) === 'checked_in';
+      if (cloudConfig.enabled && !wasLocallyCheckedIn) {
+        void (async () => {
+          try {
+            const remote = await fetchCloudState(cloudConfig);
+            const remoteMeeting = remote.find((m) => m.id === activeMeeting.id);
+            const remotePerson = remoteMeeting?.attendees.find((a) => a.id === attendeeId);
+            if (remotePerson && getAttendeeStatus(remotePerson) === 'checked_in') {
+              applyRemoteMeetings(remote);
+              notify(
+                `已攔截覆蓋：「${target.name}」剛剛已於其他裝置完成手寫簽到，已自動為您更新最新簽名紀錄！`,
+                'error'
+              );
+              return;
+            }
+          } catch {
+            // If offline or cloud check fails, allow marking locally
+          }
+          applyMark();
+        })();
+        return;
+      }
+
+      applyMark();
     },
-    [activeMeeting, mutateActiveMeeting, notify, pushAttendeeToCloud]
+    [
+      activeMeeting,
+      applyRemoteMeetings,
+      cloudConfig,
+      mutateActiveMeeting,
+      notify,
+      pushAttendeeToCloud,
+    ]
   );
 
   const handleUpdateStatusNote = useCallback(
