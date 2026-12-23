@@ -340,7 +340,7 @@ flowchart TD
 4. **防覆蓋輪詢最佳化（Anti-Overwrite Sync Guard）**：
    - **分頁感知暫停**：當使用者位於「會議與名單設定（`setup`）」或「雲端連線（`cloud`）」編輯分頁時，自動暫停背景輪詢並於工具列提示「編輯中已暫停自動刷新」（仍可手動點「立即同步」）。
    - **寫入鎖與冷卻期**：凡有任何雲端寫入進行中（`inFlightWritesRef > 0`）、防抖計時器待執行或寫入完成後 2.5 秒冷卻期內，自動略過背景輪詢。
-   - **版本序號（`writeEpochRef`）過期丟棄**：若背景輪詢已發出但在回應前使用者有新增或編輯操作，系統自動丟棄該次過期回應，徹底避免新會議或輸入內容被覆蓋洗掉。
+   - **版本序號（`writeEpochRef`）與通行碼比對過期丟棄**：若背景輪詢已發出但在回應前使用者有新增／編輯操作或已切換其他單位／總管理員通行碼（`activePasscodeRef` 不符），系統自動丟棄該次過期回應，徹底避免新會議、輸入內容或切換後之單位身分被舊請求覆蓋洗掉。
    - **可見度偵測與流量節流防限速（Throttling Protection）**：定時輪詢僅在 `document.visibilityState === 'visible'` 且無進行中請求時觸發；**手機自助簽到模式（`self_checkin`）僅於開啟網頁／重新掃碼（`hashchange`）與手動點「更新」時拉取名單，不進行背景輪詢**；電腦與公用平板預設每 **10 秒**同步一次，若遇雲端逾時或 HTTP `429` / `5xx` 則自動啟動指數退避（10s → 20s → 40s → 80s → 最長 120s），成功後立即恢復正常頻率。手機掃碼若初始載入逾時，會明確顯示「雲端暫時忙碌或連線逾時」與重試按鈕。
 5. **斷網離線暫存與自動補傳（Offline Queue & Snapshot Cache，涵蓋全三端）**：
    - **全端共用保護**：管理櫃檯（`CheckInView` / `MeetingSwitcherBar`）、公用平板（`TabletKioskView`）與手機掃碼（`SelfCheckInView`）共用 `pushAttendeeToCloud` 寫入管線。凡遇到離線（`navigator.onLine === false`）、連線失敗、15 秒逾時或暫時性伺服器錯誤（HTTP `429` / `5xx`），自動將該筆簽到／補登／代理／狀態異動寫入 IndexedDB（`huiqiantong_offline_db` 的 `pending_attendees`），以 `${meetingCode}::${attendee.id}` 為鍵自動去重（例如現場補登後緊接著手寫簽名或離線重簽，只保留最新完整紀錄）。

@@ -405,6 +405,7 @@ export default function App() {
   const writeEpochRef = useRef(0);
   const syncPausedUntilRef = useRef(0);
   const consecutivePullFailuresRef = useRef(0);
+  const activePasscodeRef = useRef(initialLaunch.cloudConfig.passcode.trim());
   const pendingQueueRef = useRef<PendingAttendeeSyncItem[]>([]);
   const isFlushingRef = useRef(false);
   const hasCompletedInitialPullRef = useRef(!initialLaunch.cloudConfig.enabled);
@@ -435,6 +436,10 @@ export default function App() {
     const timer = window.setTimeout(() => setToast(null), 3200);
     return () => window.clearTimeout(timer);
   }, [toast]);
+
+  useEffect(() => {
+    activePasscodeRef.current = cloudConfig.passcode.trim();
+  }, [cloudConfig.passcode]);
 
   // Track browser online / offline connectivity
   useEffect(() => {
@@ -767,20 +772,27 @@ export default function App() {
       }
       try {
         const { meetings: remote, tenant } = await fetchCloudStateWithTenant(cfg);
+        // Discard stale response if user already switched to another passcode/unit while this poll was in-flight
+        if (cfg.passcode.trim() !== activePasscodeRef.current) {
+          return;
+        }
         consecutivePullFailuresRef.current = 0;
         setLastCloudPullError(null);
-        if (tenant) {
-          setTenantInfo(tenant);
-        }
         // Discard stale background snapshot if the user created/edited data while the poll was in-flight
         if (silent && writeEpochRef.current !== epochAtStart) {
           return;
+        }
+        if (tenant) {
+          setTenantInfo(tenant);
         }
         applyRemoteMeetings(remote, tenant);
         if (!silent) {
           notify('已完成 SharePoint 雲端同步');
         }
       } catch (err) {
+        if (cfg.passcode.trim() !== activePasscodeRef.current) {
+          return;
+        }
         if (err instanceof CloudAuthError) {
           consecutivePullFailuresRef.current = 0;
           setLastCloudPullError(null);
@@ -1791,13 +1803,18 @@ export default function App() {
   }, [cloudConfig.enabled, notify]);
 
   const handleSaveAndConnectCloud = useCallback(
-    (nextConfig: CloudSyncConfig, remoteMeetings: MeetingRecord[]) => {
+    (
+      nextConfig: CloudSyncConfig,
+      remoteMeetings: MeetingRecord[],
+      explicitTenant?: TenantInfo | null
+    ) => {
+      activePasscodeRef.current = nextConfig.passcode.trim();
+      writeEpochRef.current += 1;
       skipNextImmediatePullRef.current = true;
       setCloudConfig(nextConfig);
-      const latestTenant = getLastFetchedTenant();
-      if (latestTenant) {
-        setTenantInfo(latestTenant);
-      }
+      const latestTenant = explicitTenant !== undefined ? explicitTenant : getLastFetchedTenant();
+      setTenantInfo(latestTenant ?? null);
+      setDepartmentFilter('ALL');
       applyRemoteMeetings(remoteMeetings, latestTenant);
       setShowPasscodeModal(false);
       setPasscodeModalError(null);
@@ -1811,6 +1828,8 @@ export default function App() {
   );
 
   const handleDisconnectCloud = useCallback(() => {
+    activePasscodeRef.current = '';
+    writeEpochRef.current += 1;
     setCloudConfig((prev) => ({ ...prev, enabled: false }));
     setLastSyncedAt(null);
     setTenantInfo(null);
@@ -1894,9 +1913,17 @@ export default function App() {
   );
 
   const handleAdminUnlocked = useCallback(
-    (verifiedCloud?: { config: CloudSyncConfig; remoteMeetings: MeetingRecord[] }) => {
+    (verifiedCloud?: {
+      config: CloudSyncConfig;
+      remoteMeetings: MeetingRecord[];
+      tenant?: TenantInfo | null;
+    }) => {
       if (verifiedCloud) {
-        handleSaveAndConnectCloud(verifiedCloud.config, verifiedCloud.remoteMeetings);
+        handleSaveAndConnectCloud(
+          verifiedCloud.config,
+          verifiedCloud.remoteMeetings,
+          verifiedCloud.tenant
+        );
       }
       saveSessionAdminUnlocked(true);
       setIsAdminMode(true);

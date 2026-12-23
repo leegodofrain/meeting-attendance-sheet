@@ -1,10 +1,10 @@
 import { useEffect, useId, useState } from 'react';
 import { Eye, EyeOff, Lock, RefreshCw, ShieldCheck, X } from 'lucide-react';
-import type { CloudSyncConfig, MeetingRecord } from '../types/meeting';
+import type { CloudSyncConfig, MeetingRecord, TenantInfo } from '../types/meeting';
 import {
   CloudAuthError,
   DEFAULT_ADMIN_PASSCODE,
-  fetchCloudState,
+  fetchCloudStateWithTenant,
   hasDedicatedAdminPasscode,
   hasEffectiveFlowUrls,
   normalizeCloudConfigForSave,
@@ -15,7 +15,11 @@ import { InfoTip } from './InfoTip';
 interface AdminUnlockModalProps {
   open: boolean;
   cloudConfig: CloudSyncConfig;
-  onUnlocked: (verifiedCloud?: { config: CloudSyncConfig; remoteMeetings: MeetingRecord[] }) => void;
+  onUnlocked: (verifiedCloud?: {
+    config: CloudSyncConfig;
+    remoteMeetings: MeetingRecord[];
+    tenant: TenantInfo | null;
+  }) => void;
   onClose: () => void;
 }
 
@@ -84,8 +88,8 @@ export function AdminUnlockModal({
           passcode: input,
           enabled: true,
         });
-        const remoteMeetings = await fetchCloudState(nextConfig);
-        onUnlocked({ config: nextConfig, remoteMeetings });
+        const { meetings: remoteMeetings, tenant } = await fetchCloudStateWithTenant(nextConfig);
+        onUnlocked({ config: nextConfig, remoteMeetings, tenant });
       } catch (err) {
         if (err instanceof CloudAuthError) {
           setError('通行碼不正確，無法進入管理模式。');
