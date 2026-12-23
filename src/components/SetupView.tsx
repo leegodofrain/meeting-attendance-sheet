@@ -43,10 +43,14 @@ import { InfoTip } from './InfoTip';
 
 interface SetupViewProps {
   meeting: MeetingInfo;
+  meetingDepartment?: string;
+  isSuperAdmin?: boolean;
+  availableDepartments?: string[];
   attendees: Attendee[];
   documents: MeetingDocument[];
   docAccess: MeetingDocAccessPolicy;
   onUpdateMeeting: (meeting: MeetingInfo) => void;
+  onUpdateMeetingDepartment?: (department: string) => void;
   onImportRoster: (
     rows: Array<{
       name: string;
@@ -82,10 +86,14 @@ interface SetupViewProps {
 
 export function SetupView({
   meeting,
+  meetingDepartment,
+  isSuperAdmin = false,
+  availableDepartments = [],
   attendees,
   documents,
   docAccess,
   onUpdateMeeting,
+  onUpdateMeetingDepartment,
   onImportRoster,
   onAddAttendee,
   onUpdateAttendee,
@@ -520,6 +528,37 @@ export function SetupView({
               className="mt-1.5 min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:outline-none"
             />
           </div>
+
+          {isSuperAdmin && onUpdateMeetingDepartment && (
+            <div className="sm:col-span-2 lg:col-span-3">
+              <div className="flex items-center gap-1.5">
+                <label
+                  htmlFor="meeting-department"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-900"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                  所屬單位（總管理員多單位隔離）
+                </label>
+                <InfoTip text="設定此會議歸屬的單位名稱（需與 SharePoint Departments 清單中的單位名稱一致）。該單位登入時只會看到歸屬於自己的會議。" />
+              </div>
+              <input
+                id="meeting-department"
+                type="text"
+                list="available-departments-datalist"
+                value={meetingDepartment ?? ''}
+                onChange={(e) => onUpdateMeetingDepartment(e.target.value)}
+                placeholder="例如：法務室、人資室、醫事課"
+                className="mt-1.5 min-h-[42px] w-full rounded-lg border border-amber-300 bg-amber-50/40 px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1e3a5f] focus:bg-white focus:outline-none"
+              />
+              {availableDepartments.length > 0 && (
+                <datalist id="available-departments-datalist">
+                  {availableDepartments.map((dept) => (
+                    <option key={dept} value={dept} />
+                  ))}
+                </datalist>
+              )}
+            </div>
+          )}
         </div>
       </section>
 

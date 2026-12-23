@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { MeetingRecord } from '../types/meeting';
+import type { MeetingRecord, TenantInfo } from '../types/meeting';
 import { computeAttendanceStats } from '../utils/attendanceStats';
 import { ConfirmDialog } from './ConfirmDialog';
 import { InfoTip } from './InfoTip';
@@ -22,6 +22,7 @@ import { InfoTip } from './InfoTip';
 interface AdminDashboardViewProps {
   meetings: MeetingRecord[];
   activeMeetingId: string;
+  tenantInfo?: TenantInfo | null;
   cloudEnabled: boolean;
   isSyncing: boolean;
   lastSyncedAt: string | null;
@@ -48,6 +49,7 @@ function getTodayIso(): string {
 export function AdminDashboardView({
   meetings,
   activeMeetingId,
+  tenantInfo = null,
   cloudEnabled,
   isSyncing,
   lastSyncedAt,
@@ -61,10 +63,20 @@ export function AdminDashboardView({
 }: AdminDashboardViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [departmentFilter, setDepartmentFilter] = useState<string>('ALL');
   const [dateRange, setDateRange] = useState<DateRangeFilter>('all');
   const [sortBy, setSortBy] = useState<SortOption>('date_desc');
   const [exportingPdfId, setExportingPdfId] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<MeetingRecord | null>(null);
+
+  const isSuperAdmin = tenantInfo?.role === 'super_admin';
+  const availableDepartments = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of meetings) {
+      if (m.department?.trim()) set.add(m.department.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+  }, [meetings]);
 
   const todayIso = useMemo(() => getTodayIso(), []);
 
@@ -121,6 +133,9 @@ export function AdminDashboardView({
     const list = enrichedMeetings.filter(({ record, isArchived }) => {
       if (statusFilter === 'active' && isArchived) return false;
       if (statusFilter === 'archived' && !isArchived) return false;
+      if (isSuperAdmin && departmentFilter !== 'ALL') {
+        if ((record.department?.trim() || '法務室') !== departmentFilter) return false;
+      }
 
       const dateStr = record.info.date || '';
       if (dateRange === 'this_month' && !dateStr.startsWith(thisMonthPrefix)) return false;
@@ -131,6 +146,7 @@ export function AdminDashboardView({
       return (
         record.info.title.toLowerCase().includes(q) ||
         record.info.organizer.toLowerCase().includes(q) ||
+        (record.department ?? '').toLowerCase().includes(q) ||
         record.info.host.toLowerCase().includes(q) ||
         record.info.location.toLowerCase().includes(q) ||
         record.id.toLowerCase().includes(q)
@@ -153,7 +169,7 @@ export function AdminDashboardView({
     });
 
     return list;
-  }, [enrichedMeetings, statusFilter, dateRange, searchQuery, sortBy]);
+  }, [enrichedMeetings, statusFilter, isSuperAdmin, departmentFilter, dateRange, searchQuery, sortBy]);
 
   const handleExportSinglePdf = async (item: (typeof enrichedMeetings)[number]) => {
     setExportingPdfId(item.record.id);
@@ -339,6 +355,22 @@ export function AdminDashboardView({
                 </button>
               ))}
             </div>
+
+            {isSuperAdmin && availableDepartments.length > 0 && (
+              <select
+                aria-label="篩選單位"
+                value={departmentFilter}
+                onChange={(e) => setDepartmentFilter(e.target.value)}
+                className="min-h-[38px] rounded-lg border border-amber-300 bg-amber-50/50 px-3 py-1.5 text-xs font-semibold text-amber-950 focus:border-[#1e3a5f] focus:outline-none"
+              >
+                <option value="ALL">全部單位（{availableDepartments.length}）</option>
+                {availableDepartments.map((dept) => (
+                  <option key={dept} value={dept}>
+                    {dept}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <select
               aria-label="篩選日期區間"

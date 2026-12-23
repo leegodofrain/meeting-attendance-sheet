@@ -1,12 +1,29 @@
 import { useState } from 'react';
-import { Cloud, CloudUpload, Copy, Plus, QrCode, RefreshCw, Tablet, Trash2, WifiOff } from 'lucide-react';
-import type { MeetingRecord } from '../types/meeting';
+import {
+  Building2,
+  Cloud,
+  CloudUpload,
+  Copy,
+  Lock,
+  Plus,
+  QrCode,
+  RefreshCw,
+  ShieldCheck,
+  Tablet,
+  Trash2,
+  WifiOff,
+} from 'lucide-react';
+import type { MeetingRecord, TenantInfo } from '../types/meeting';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface MeetingSwitcherBarProps {
   meetings: MeetingRecord[];
   activeMeetingId: string;
   isAdminMode?: boolean;
+  tenantInfo?: TenantInfo | null;
+  departmentFilter?: string;
+  availableDepartments?: string[];
+  onChangeDepartmentFilter?: (dept: string) => void;
   cloudEnabled: boolean;
   autoSyncPaused?: boolean;
   isOnline?: boolean;
@@ -29,6 +46,10 @@ export function MeetingSwitcherBar({
   meetings,
   activeMeetingId,
   isAdminMode = false,
+  tenantInfo = null,
+  departmentFilter = 'ALL',
+  availableDepartments = [],
+  onChangeDepartmentFilter,
   cloudEnabled,
   autoSyncPaused = false,
   isOnline = true,
@@ -49,32 +70,87 @@ export function MeetingSwitcherBar({
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const activeMeeting = meetings.find((m) => m.id === activeMeetingId);
+  const isSuperAdmin = tenantInfo?.role === 'super_admin';
   // Show non-archived meetings in daily selector, plus current meeting if user opened an archived one
-  const visibleMeetings = meetings.filter(
-    (m) => m.status !== 'archived' || m.id === activeMeetingId
-  );
+  const visibleMeetings = meetings.filter((m) => {
+    const statusMatch = m.status !== 'archived' || m.id === activeMeetingId;
+    if (!statusMatch) return false;
+    if (isSuperAdmin && departmentFilter !== 'ALL' && m.id !== activeMeetingId) {
+      return (m.department || '法務室') === departmentFilter;
+    }
+    return true;
+  });
 
   return (
     <div className="no-print mb-5 flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-      {/* Left: Multi-Meeting Selector & Create/Delete */}
+      {/* Left: Multi-Meeting Selector (Admin Mode) OR Locked Current Meeting (Compact Mode) */}
       <div className="flex flex-wrap items-center gap-2.5">
-        <label htmlFor="active-meeting-select" className="text-xs font-medium text-slate-500 whitespace-nowrap">
-          目前會議
-        </label>
-        <select
-          id="active-meeting-select"
-          value={activeMeetingId}
-          onChange={(e) => onSelectMeeting(e.target.value)}
-          className="min-h-[38px] max-w-[260px] truncate rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-900 focus:border-[#1e3a5f] focus:outline-none sm:max-w-[360px]"
-        >
-          {visibleMeetings.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.status === 'archived' ? '[已封存] ' : ''}
-              {m.info.date ? `[${m.info.date}] ` : ''}
-              {m.info.title || '未命名會議'}（{m.attendees.length} 人）
-            </option>
-          ))}
-        </select>
+        {tenantInfo && (
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${
+              isSuperAdmin
+                ? 'border border-amber-300 bg-amber-50 text-amber-900'
+                : 'border border-[#1e3a5f]/20 bg-[#1e3a5f]/[0.06] text-[#1e3a5f]'
+            }`}
+          >
+            {isSuperAdmin ? (
+              <ShieldCheck className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
+            ) : (
+              <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            {isSuperAdmin ? '總管理員' : tenantInfo.label}
+          </span>
+        )}
+
+        {isAdminMode ? (
+          <>
+            {isSuperAdmin && availableDepartments.length > 1 && onChangeDepartmentFilter && (
+              <select
+                aria-label="篩選單位"
+                value={departmentFilter}
+                onChange={(e) => onChangeDepartmentFilter(e.target.value)}
+                className="min-h-[38px] rounded-lg border border-amber-300 bg-amber-50/50 px-2.5 py-1.5 text-xs font-semibold text-amber-950 focus:border-[#1e3a5f] focus:outline-none"
+              >
+                <option value="ALL">全部單位（{availableDepartments.length}）</option>
+                {availableDepartments.map((dept) => (
+                  <option key={dept} value={dept}>
+                    {dept}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <label
+              htmlFor="active-meeting-select"
+              className="text-xs font-medium text-slate-500 whitespace-nowrap"
+            >
+              目前會議
+            </label>
+            <select
+              id="active-meeting-select"
+              value={activeMeetingId}
+              onChange={(e) => onSelectMeeting(e.target.value)}
+              className="min-h-[38px] max-w-[260px] truncate rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-900 focus:border-[#1e3a5f] focus:outline-none sm:max-w-[360px]"
+            >
+              {visibleMeetings.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {isSuperAdmin && m.department ? `【${m.department}】` : ''}
+                  {m.status === 'archived' ? '[已封存] ' : ''}
+                  {m.info.date ? `[${m.info.date}] ` : ''}
+                  {m.info.title || '未命名會議'}（{m.attendees.length} 人）
+                </option>
+              ))}
+            </select>
+          </>
+        ) : (
+          <div className="inline-flex min-h-[38px] max-w-[300px] items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 sm:max-w-[420px]">
+            <Lock className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+            <span className="truncate text-sm font-semibold text-slate-900">
+              {activeMeeting?.info.date ? `[${activeMeeting.info.date}] ` : ''}
+              {activeMeeting?.info.title || '未命名會議'}
+            </span>
+          </div>
+        )}
 
         {isAdminMode && (
           <>

@@ -9,6 +9,7 @@ import {
   type MeetingDocumentCategory,
   type MeetingInfo,
   type MeetingRecord,
+  type TenantInfo,
 } from '../types/meeting';
 import { base64ToArrayBuffer, getEffectiveDocAccessPolicy } from './docStorage';
 
@@ -310,14 +311,35 @@ export function normalizeCloudConfigForSave(config: CloudSyncConfig): CloudSyncC
   };
 }
 
+let lastFetchedTenantCache: TenantInfo | null = null;
+
+export function getLastFetchedTenant(): TenantInfo | null {
+  return lastFetchedTenantCache;
+}
+
+export function clearLastFetchedTenant(): void {
+  lastFetchedTenantCache = null;
+}
+
+function parseTenantInfo(raw: unknown): TenantInfo | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as RawRecord;
+  const roleRaw = readStr(obj, 'role', 'Role').trim().toLowerCase();
+  const role = roleRaw === 'super_admin' ? 'super_admin' : roleRaw === 'department' ? 'department' : null;
+  if (!role) return null;
+  const department = readStr(obj, 'department', 'Department', 'dept').trim() || (role === 'super_admin' ? 'ALL' : '');
+  const label = readStr(obj, 'label', 'Label', 'title', 'Title').trim() || (role === 'super_admin' ? '總管理員' : department || '單位');
+  return { role, department, label };
+}
+
 /**
- * Fetches all meetings and attendees from the Power Automate Read Flow.
+ * Fetches meetings, attendees, documents, and tenant scope from the Power Automate Read Flow.
  * Directly supports raw SharePoint "Get items" outputs without extra mapping in Power Automate.
  */
-export async function fetchCloudState(
+export async function fetchCloudStateWithTenant(
   config: CloudSyncConfig,
   timeoutMs = 25000
-): Promise<MeetingRecord[]> {
+): Promise<{ meetings: MeetingRecord[]; tenant: TenantInfo | null }> {
   const readUrl = getEffectiveReadUrl(config);
   if (!readUrl) {
     throw new Error('尚未設定「讀取流程網址 (DEFAULT_READ_FLOW_URL / VITE_READ_FLOW_URL)」');
@@ -355,6 +377,8 @@ export async function fetchCloudState(
   }
 
   const data = (await res.json()) as RawRecord;
+  const tenant = parseTenantInfo(data.tenant);
+  lastFetchedTenantCache = tenant;
   const rawMeetings = unwrapArray(data.meetings);
   const rawAttendees = unwrapArray(data.attendees);
   const rawDocuments = unwrapArray(data.documents);
@@ -521,12 +545,14 @@ export async function fetchCloudState(
 
     const rawStatus = readStr(row, 'MeetingStatus', 'meetingStatus', 'Status').trim().toLowerCase();
     const status = rawStatus === 'archived' || rawStatus === '已封存' ? 'archived' : 'active';
+    const department = readStr(row, 'Department', 'department').trim() || undefined;
     const createdAt = normalizeTimestamp(readStr(row, 'CreatedAt', 'createdAt', 'Created'));
     const updatedAt = normalizeTimestamp(readStr(row, 'UpdatedAt', 'updatedAt', 'Modified'));
 
     return {
       id: meetingCode,
       spItemId,
+      department,
       info,
       attendees: attendeesByMeeting.get(meetingCode) ?? [],
       documents: documentsByMeeting.get(meetingCode) ?? [],
@@ -537,6 +563,14 @@ export async function fetchCloudState(
     };
   });
 
+  return { meetings, tenant };
+}
+
+export async function fetchCloudState(
+  config: CloudSyncConfig,
+  timeoutMs = 25000
+): Promise<MeetingRecord[]> {
+  const { meetings } = await fetchCloudStateWithTenant(config, timeoutMs);
   return meetings;
 }
 
@@ -613,6 +647,7 @@ export async function syncUpsertMeeting(
       DocAccessEnd: policy.accessEnd ?? '',
       DocWatermarkEnabled: policy.watermarkEnabled ? 'true' : 'false',
       MeetingStatus: meeting.status ?? 'active',
+      Department: meeting.department?.trim() ?? '',
       CreatedAt: meeting.createdAt ?? '',
       UpdatedAt: meeting.updatedAt ?? '',
     },

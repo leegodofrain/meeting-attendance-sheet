@@ -13,18 +13,22 @@ import {
   MeetingInfo,
   MeetingRecord,
   ProxyCheckInInfo,
+  type TenantInfo,
   WorkspaceTab,
 } from './types/meeting';
 import { createSampleAttendees, DEFAULT_MEETING_INFO } from './data/sampleData';
 import { computeAttendanceStats } from './utils/attendanceStats';
 import {
+  clearLastFetchedTenant,
   CloudAuthError,
   CloudDocExpiredError,
   DEFAULT_CLOUD_CONFIG,
   fetchCloudMeetingDocBytes,
   fetchCloudState,
+  fetchCloudStateWithTenant,
   getEffectiveReadUrl,
   getExpectedAdminPasscode,
+  getLastFetchedTenant,
   hasEffectiveFlowUrls,
   isRetryableCloudError,
   normalizeCloudConfigForSave,
@@ -382,6 +386,8 @@ export default function App() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [lastCloudPullError, setLastCloudPullError] = useState<string | null>(null);
+  const [tenantInfo, setTenantInfo] = useState<TenantInfo | null>(() => getLastFetchedTenant());
+  const [departmentFilter, setDepartmentFilter] = useState<string>('ALL');
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine
   );
@@ -748,9 +754,12 @@ export default function App() {
         setLastCloudPullError(null);
       }
       try {
-        const remote = await fetchCloudState(cfg);
+        const { meetings: remote, tenant } = await fetchCloudStateWithTenant(cfg);
         consecutivePullFailuresRef.current = 0;
         setLastCloudPullError(null);
+        if (tenant) {
+          setTenantInfo(tenant);
+        }
         // Discard stale background snapshot if the user created/edited data while the poll was in-flight
         if (silent && writeEpochRef.current !== epochAtStart) {
           return;
@@ -1006,10 +1015,45 @@ export default function App() {
     [activeMeeting, cloudConfig, handleCloudWriteError, mutateActiveMeeting, runCloudWrite]
   );
 
+  const handleUpdateMeetingDepartment = useCallback(
+    (nextDept: string) => {
+      const trimmed = nextDept.trim();
+      const now = formatNowTimestamp();
+      const updatedRecord: MeetingRecord = {
+        ...activeMeeting,
+        department: trimmed || undefined,
+        updatedAt: now,
+      };
+      mutateActiveMeeting((m) => ({ ...m, department: trimmed || undefined }));
+
+      if (cloudConfig.enabled) {
+        if (meetingSyncTimerRef.current) {
+          window.clearTimeout(meetingSyncTimerRef.current);
+        }
+        meetingSyncTimerRef.current = window.setTimeout(() => {
+          meetingSyncTimerRef.current = null;
+          void runCloudWrite(() => syncUpsertMeeting(cloudConfig, updatedRecord))
+            .then(() => setLastSyncedAt(formatClockNow()))
+            .catch((err: unknown) => {
+              handleCloudWriteError(err, '同步會議所屬單位失敗');
+            });
+        }, 700);
+      }
+    },
+    [activeMeeting, cloudConfig, handleCloudWriteError, mutateActiveMeeting, runCloudWrite]
+  );
+
   const handleCreateMeeting = useCallback(() => {
     const now = formatNowTimestamp();
+    const defaultDepartment =
+      tenantInfo?.role === 'department'
+        ? tenantInfo.department
+        : departmentFilter !== 'ALL'
+          ? departmentFilter
+          : '法務室';
     const newRecord: MeetingRecord = {
       id: generateId('mtg'),
+      department: defaultDepartment,
       info: {
         title: `新會議 (${todayIsoDate()})`,
         date: todayIsoDate(),
@@ -1045,7 +1089,7 @@ export default function App() {
           handleCloudWriteError(err, '雲端建立會議失敗');
         });
     }
-  }, [cloudConfig, handleCloudWriteError, notify, runCloudWrite]);
+  }, [cloudConfig, departmentFilter, handleCloudWriteError, notify, runCloudWrite, tenantInfo]);
 
   const handleToggleArchiveMeeting = useCallback(
     (id: string) => {
@@ -1738,6 +1782,10 @@ export default function App() {
     (nextConfig: CloudSyncConfig, remoteMeetings: MeetingRecord[]) => {
       skipNextImmediatePullRef.current = true;
       setCloudConfig(nextConfig);
+      const latestTenant = getLastFetchedTenant();
+      if (latestTenant) {
+        setTenantInfo(latestTenant);
+      }
       applyRemoteMeetings(remoteMeetings);
       setShowPasscodeModal(false);
       setPasscodeModalError(null);
@@ -1753,6 +1801,9 @@ export default function App() {
   const handleDisconnectCloud = useCallback(() => {
     setCloudConfig((prev) => ({ ...prev, enabled: false }));
     setLastSyncedAt(null);
+    setTenantInfo(null);
+    clearLastFetchedTenant();
+    setDepartmentFilter('ALL');
     const localState = loadInitialLocalState();
     setMeetings(localState.meetings);
     setActiveMeetingId(localState.activeMeetingId);
@@ -1995,6 +2046,7 @@ export default function App() {
               open={showQrModal}
               meeting={lockedMeeting}
               cloudConfig={cloudConfig}
+              tenantRole={tenantInfo?.role}
               initialMode="self_checkin"
               hideModeSwitch
               onClose={() => setShowQrModal(false)}
@@ -2026,6 +2078,17 @@ export default function App() {
         { id: 'materials', label: '今日議程與附件' },
         { id: 'guide', label: '使用手冊' },
       ];
+
+  const availableDepartments = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of meetings) {
+      if (m.department?.trim()) set.add(m.department.trim());
+    }
+    if (tenantInfo?.role === 'department' && tenantInfo.department) {
+      set.add(tenantInfo.department);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+  }, [meetings, tenantInfo]);
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
@@ -2167,6 +2230,10 @@ export default function App() {
             meetings={meetings}
             activeMeetingId={activeMeeting.id}
             isAdminMode={isAdminMode}
+            tenantInfo={tenantInfo}
+            departmentFilter={departmentFilter}
+            availableDepartments={availableDepartments}
+            onChangeDepartmentFilter={setDepartmentFilter}
             cloudEnabled={cloudConfig.enabled}
             autoSyncPaused={isEditingTabPaused}
             isOnline={isOnline}
@@ -2228,10 +2295,14 @@ export default function App() {
           {activeTab === 'setup' && isAdminMode && (
             <SetupView
               meeting={meeting}
+              meetingDepartment={activeMeeting.department}
+              isSuperAdmin={tenantInfo?.role === 'super_admin'}
+              availableDepartments={availableDepartments}
               attendees={attendees}
               documents={documents}
               docAccess={docAccess}
               onUpdateMeeting={handleUpdateMeetingInfo}
+              onUpdateMeetingDepartment={handleUpdateMeetingDepartment}
               onImportRoster={handleImportRoster}
               onAddAttendee={handleAddAttendee}
               onUpdateAttendee={handleUpdateAttendee}
@@ -2307,6 +2378,7 @@ export default function App() {
                 <AdminDashboardView
                   meetings={meetings}
                   activeMeetingId={activeMeeting.id}
+                  tenantInfo={tenantInfo}
                   cloudEnabled={cloudConfig.enabled}
                   isSyncing={isSyncing}
                   lastSyncedAt={lastSyncedAt}
@@ -2364,6 +2436,7 @@ export default function App() {
             open={showQrModal}
             meeting={activeMeeting}
             cloudConfig={cloudConfig}
+            tenantRole={tenantInfo?.role}
             onClose={() => setShowQrModal(false)}
             onEnterTabletKiosk={() => {
               saveSessionMode('tablet_kiosk', activeMeeting.id);

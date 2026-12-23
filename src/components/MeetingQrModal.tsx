@@ -13,7 +13,7 @@ import {
   Tablet,
   X,
 } from 'lucide-react';
-import type { CloudSyncConfig, MeetingRecord } from '../types/meeting';
+import type { CloudSyncConfig, MeetingRecord, TenantRole } from '../types/meeting';
 import { buildMeetingShareUrl } from '../utils/cloudSync';
 import { NativeDialog } from './NativeDialog';
 import { InfoTip } from './InfoTip';
@@ -22,6 +22,7 @@ interface MeetingQrModalProps {
   open: boolean;
   meeting: MeetingRecord;
   cloudConfig: CloudSyncConfig;
+  tenantRole?: TenantRole;
   initialMode?: 'self_checkin' | 'tablet_kiosk';
   hideModeSwitch?: boolean;
   onClose: () => void;
@@ -58,6 +59,7 @@ export function MeetingQrModal({
   open,
   meeting,
   cloudConfig,
+  tenantRole,
   initialMode = 'self_checkin',
   hideModeSwitch = false,
   onClose,
@@ -65,8 +67,9 @@ export function MeetingQrModal({
   onOpenCloudSettings,
   onNotify,
 }: MeetingQrModalProps) {
+  const isSuperAdmin = tenantRole === 'super_admin';
   const [qrMode, setQrMode] = useState<'self_checkin' | 'tablet_kiosk'>(initialMode);
-  const [includePasscode, setIncludePasscode] = useState(true);
+  const [includePasscode, setIncludePasscode] = useState(!isSuperAdmin);
   const [customBaseUrl, setCustomBaseUrl] = useState('');
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -80,17 +83,18 @@ export function MeetingQrModal({
   useEffect(() => {
     if (!open) return;
     setQrMode(initialMode);
+    setIncludePasscode(!isSuperAdmin);
     setIsProjectorMode(false);
     setCopied(false);
-  }, [open, initialMode]);
+  }, [open, initialMode, isSuperAdmin]);
 
   const shareUrl = useMemo(() => {
     if (!open) return '';
     return buildMeetingShareUrl(qrMode, meeting.id, cloudConfig, {
-      includePasscode: includePasscode && Boolean(cloudConfig.passcode.trim()),
+      includePasscode: !isSuperAdmin && includePasscode && Boolean(cloudConfig.passcode.trim()),
       baseUrl: customBaseUrl.trim() || undefined,
     });
-  }, [open, qrMode, meeting.id, cloudConfig, includePasscode, customBaseUrl]);
+  }, [open, qrMode, meeting.id, cloudConfig, isSuperAdmin, includePasscode, customBaseUrl]);
 
   useEffect(() => {
     if (!open || !shareUrl) return;
@@ -499,7 +503,21 @@ export function MeetingQrModal({
 
         {/* Options */}
         <div className="mt-4 space-y-3 border-t border-slate-200 pt-4 text-xs">
-          {cloudConfig.passcode.trim() && (
+          {isSuperAdmin && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+                <div>
+                  <p className="font-semibold">總管理員安全保護：已停用自動嵌入通行碼</p>
+                  <p className="mt-0.5 text-amber-800">
+                    為避免總管理員通行碼隨 QR Code 外流，系統不會將總管理員通行碼寫入連結。若需讓與會同仁掃碼免輸入通行碼，請改用「該單位專屬通行碼」登入後再產生 QR Code。
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {cloudConfig.passcode.trim() && !isSuperAdmin && (
             <label className="flex cursor-pointer items-start gap-2.5 text-slate-700">
               <input
                 type="checkbox"

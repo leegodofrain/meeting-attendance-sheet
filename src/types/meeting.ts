@@ -71,9 +71,18 @@ export interface MeetingDocAccessPolicy {
 
 export type MeetingLifecycleStatus = 'active' | 'archived';
 
+export type TenantRole = 'super_admin' | 'department';
+
+export interface TenantInfo {
+  role: TenantRole;
+  department: string; // 'ALL' for super_admin, or specific department name (e.g. '法務室')
+  label: string; // Display label (e.g. '總管理員' or '法務室')
+}
+
 export interface MeetingRecord {
   id: string;
   spItemId?: number; // SharePoint List Item numeric ID
+  department?: string; // Owning department for multi-tenant isolation (e.g. '法務室')
   info: MeetingInfo;
   attendees: Attendee[];
   documents?: MeetingDocument[];
