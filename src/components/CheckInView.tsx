@@ -183,14 +183,9 @@ export function CheckInView({
   const handleRequestStatusChange = (targetStatus: 'leave' | 'absent') => {
     if (!selectedAttendee) return;
     const currentStatus = getAttendeeStatus(selectedAttendee);
-    if (currentStatus === 'checked_in') {
-      // Protect existing handwritten signature with confirmation
-      setPendingConfirm({ type: targetStatus, attendee: selectedAttendee });
-      return;
-    }
-    setIsSigningMode(false);
-    setHasInk(false);
-    onMarkStatus(selectedAttendee.id, targetStatus);
+    if (currentStatus === targetStatus) return;
+    // Always ask for confirmation before marking leave or absent to prevent accidental taps
+    setPendingConfirm({ type: targetStatus, attendee: selectedAttendee });
   };
 
   const handleWalkInSubmit = (e: React.FormEvent) => {
@@ -1058,24 +1053,32 @@ export function CheckInView({
         open={Boolean(pendingConfirm)}
         title={
           pendingConfirm?.type === 'leave'
-            ? '確定改為「請假」狀態？'
+            ? '確定標記為「請假」？'
             : pendingConfirm?.type === 'absent'
-            ? '確定改為「未到」狀態？'
+            ? '確定標記為「未到」？'
             : '確定要取消報到紀錄？'
         }
         description={
           pendingConfirm
-            ? `「${pendingConfirm.attendee.name}（${pendingConfirm.attendee.unit}）」目前已完成手寫簽名報到。更改狀態將會清除其已儲存的手寫簽名影像，此動作無法復原。`
+            ? getAttendeeStatus(pendingConfirm.attendee) === 'checked_in'
+              ? `「${pendingConfirm.attendee.name}（${pendingConfirm.attendee.unit}）」目前已完成手寫簽名報到。更改狀態將會清除其已儲存的手寫簽名影像，此動作無法復原。`
+              : `確定要將「${pendingConfirm.attendee.name}（${pendingConfirm.attendee.unit}）」標記為「${
+                  pendingConfirm.type === 'leave' ? '請假' : '未到'
+                }」嗎？`
             : ''
         }
         confirmLabel={
           pendingConfirm?.type === 'leave'
-            ? '確定改為請假'
+            ? '確定標記請假'
             : pendingConfirm?.type === 'absent'
-            ? '確定改為未到'
+            ? '確定標記未到'
             : '確定取消報到'
         }
-        destructive
+        destructive={
+          !pendingConfirm ||
+          pendingConfirm.type === 'reset' ||
+          getAttendeeStatus(pendingConfirm.attendee) === 'checked_in'
+        }
         onCancel={() => setPendingConfirm(null)}
         onConfirm={() => {
           if (pendingConfirm) {
