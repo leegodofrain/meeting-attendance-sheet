@@ -781,13 +781,17 @@ export function SelfCheckInView({
                     )}
                   </div>
 
-                  {selectedAttendee.signatureDataUrl && (
+                  {selectedAttendee.signatureDataUrl ? (
                     <div className="flex h-44 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 p-4">
                       <img
                         src={selectedAttendee.signatureDataUrl}
                         alt={`${selectedAttendee.name} 手寫簽名`}
                         className="max-h-full max-w-full object-contain"
                       />
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-center text-xs text-slate-500">
+                      基於隱私與效能保護，手機端僅顯示已報到狀態，不載入簽名圖檔。
                     </div>
                   )}
 

@@ -338,7 +338,8 @@ function parseTenantInfo(raw: unknown): TenantInfo | null {
  */
 export async function fetchCloudStateWithTenant(
   config: CloudSyncConfig,
-  timeoutMs = 25000
+  timeoutMs = 25000,
+  options?: { lite?: boolean }
 ): Promise<{ meetings: MeetingRecord[]; tenant: TenantInfo | null }> {
   const readUrl = getEffectiveReadUrl(config);
   if (!readUrl) {
@@ -358,6 +359,7 @@ export async function fetchCloudStateWithTenant(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         passcode,
+        ...(options?.lite ? { lite: true } : {}),
       }),
     },
     timeoutMs

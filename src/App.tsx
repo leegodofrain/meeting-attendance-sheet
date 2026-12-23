@@ -771,7 +771,10 @@ export default function App() {
         setLastCloudPullError(null);
       }
       try {
-        const { meetings: remote, tenant } = await fetchCloudStateWithTenant(cfg);
+        const isLiteMode = viewMode === 'self_checkin';
+        const { meetings: remote, tenant } = await fetchCloudStateWithTenant(cfg, 25000, {
+          lite: isLiteMode,
+        });
         // Discard stale response if user already switched to another passcode/unit while this poll was in-flight
         if (cfg.passcode.trim() !== activePasscodeRef.current) {
           return;
@@ -812,7 +815,7 @@ export default function App() {
         setHasCompletedInitialPull(true);
       }
     },
-    [applyRemoteMeetings, flushOfflineQueue, handleCloudAuthFailure, notify]
+    [applyRemoteMeetings, flushOfflineQueue, handleCloudAuthFailure, notify, viewMode]
   );
 
   const isEditingTabPaused =

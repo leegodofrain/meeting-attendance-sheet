@@ -549,6 +549,7 @@ export interface CloudSyncConfig {
 ### 8.2 效能與擴充容量
 - **程式碼拆分（Code-Splitting）**：採 `React.lazy()` 與動態 `import()` 拆分各分頁視圖、彈窗及重型套件（`jsPDF`、`xlsx`、`pdfjs-dist`、`qrcode`），主初始腳本控制在約 `280 KB`（gzip `~88 KB`，較合併前縮減逾 84%），確保手機掃碼快速開啟。
 - **簽名圖容量控制**：透過自動裁切與寬度上限 `480px`，確保每筆簽名 PNG Data URL 低於 `20KB`，滿足 SharePoint 單欄 `64KB` 上限且加速多機輪詢傳輸。
+- **手機端輕量讀取模式與 5,000 筆分頁（Lite Mode & Pagination）**：手機自助簽到模式（`self_checkin`）呼叫讀取流程時自動帶入 `lite: true`，後端以 `Select` 過濾掉 `SignatureData` 僅回傳姓名、單位、報到狀態與時間（節省 95%+ 傳輸量並保護他人簽名隱私）；電腦管理端與公用平板模式維持完整載入簽名圖檔。`會簽通-讀取流程` 之 `取得項目 人員` 亦啟用分頁（上限 5,000 筆）突破預設 100 筆限制。
 - **流量節制**：文字連續編輯採 `700ms` Debounce；手機自助簽到取消背景輪詢改為按需更新；電腦與平板定時輪詢預設 10 秒、偵測 `document.visibilityState === 'visible'`、具請求重入鎖（`isSyncingRef`）與失敗指數退避保護（最長 120 秒）。
 - **大名單支援**：建置指南明確建議 SharePoint `Get items` 開啟分頁上限 `5000` 筆，可同時承載數十場會議與數千筆報到紀錄。
 
