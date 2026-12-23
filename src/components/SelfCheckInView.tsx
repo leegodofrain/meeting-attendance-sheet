@@ -30,7 +30,11 @@ import {
   evaluateDocAccessStatus,
   getEffectiveDocAccessPolicy,
 } from '../utils/docStorage';
-import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
+import {
+  SignaturePad,
+  useAutoSubmitCountdown,
+  type SignaturePadHandle,
+} from './SignaturePad';
 import { ConfirmDialog } from './ConfirmDialog';
 import {
   AgendaTimelinePanel,
@@ -110,6 +114,9 @@ export function SelfCheckInView({
   const [isReSigning, setIsReSigning] = useState(false);
   const [confirmReSign, setConfirmReSign] = useState(false);
   const [hasInk, setHasInk] = useState(false);
+  const [isDrawing, setIsDrawing] = useState(false);
+  const [strokeCount, setStrokeCount] = useState(0);
+  const [autoSubmitPaused, setAutoSubmitPaused] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [receipt, setReceipt] = useState<CheckInReceipt | null>(null);
   const [showHelp, setShowHelp] = useState(false);
@@ -177,6 +184,9 @@ export function SelfCheckInView({
   useEffect(() => {
     setIsReSigning(false);
     setHasInk(false);
+    setIsDrawing(false);
+    setStrokeCount(0);
+    setAutoSubmitPaused(false);
     setIsProxyMode(Boolean(selectedAttendee?.proxyName));
     setProxyName(selectedAttendee?.proxyName ?? '');
     setProxyTitle(selectedAttendee?.proxyTitle ?? '');
@@ -272,6 +282,27 @@ export function SelfCheckInView({
       setIsSubmitting(false);
     }
   };
+
+  const canAutoSubmit = Boolean(
+    mobileTab === 'checkin' &&
+      !receipt &&
+      selectedAttendee &&
+      (selectedStatus !== 'checked_in' || isReSigning) &&
+      hasInk &&
+      !isDrawing &&
+      !isSubmitting &&
+      !autoSubmitPaused &&
+      (!isProxyMode || proxyName.trim().length > 0)
+  );
+
+  const autoSubmitSec = useAutoSubmitCountdown({
+    enabled: canAutoSubmit,
+    resetKey: `${selectedId ?? ''}:${strokeCount}:${isProxyMode ? proxyName.trim() : ''}`,
+    seconds: 3,
+    onAutoSubmit: () => {
+      void handleSubmitSignature();
+    },
+  });
 
   const handleWalkInSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -829,6 +860,11 @@ export function SelfCheckInView({
                   <SignaturePad
                     ref={signaturePadRef}
                     onStrokeChange={setHasInk}
+                    onDrawingStateChange={(drawing, count) => {
+                      setIsDrawing(drawing);
+                      setStrokeCount(count);
+                      if (count === 0) setAutoSubmitPaused(false);
+                    }}
                     disabled={isSubmitting}
                   />
 
@@ -837,7 +873,7 @@ export function SelfCheckInView({
                       type="button"
                       onClick={() => void handleSubmitSignature()}
                       disabled={!hasInk || isSubmitting || (isProxyMode && !proxyName.trim())}
-                      className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1e3a5f] px-5 py-3 text-base font-semibold text-white transition-colors hover:bg-[#152a46] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
+                      className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1e3a5f] px-5 py-3 text-base font-semibold text-white transition-colors hover:bg-[#152a46] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 tabular-nums"
                     >
                       {isSubmitting ? (
                         <RefreshCw className="h-5 w-5 animate-spin" aria-hidden="true" />
@@ -847,11 +883,21 @@ export function SelfCheckInView({
                       {isSubmitting
                         ? '儲存簽名中…'
                         : isReSigning
-                          ? '確認儲存新簽名'
+                          ? `確認儲存新簽名${autoSubmitSec !== null ? `（${autoSubmitSec} 秒）` : ''}`
                           : isProxyMode
-                            ? '確認送出代理簽到'
-                            : '確認送出簽名報到'}
+                            ? `確認送出代理簽到${autoSubmitSec !== null ? `（${autoSubmitSec} 秒）` : ''}`
+                            : `確認送出簽名報到${autoSubmitSec !== null ? `（${autoSubmitSec} 秒）` : ''}`}
                     </button>
+
+                    {autoSubmitSec !== null && !isSubmitting && (
+                      <button
+                        type="button"
+                        onClick={() => setAutoSubmitPaused(true)}
+                        className="min-h-[40px] w-full rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-800 hover:bg-amber-100"
+                      >
+                        取消自動送出（{autoSubmitSec} 秒後將自動完成報到）
+                      </button>
+                    )}
 
                     {isReSigning && (
                       <button

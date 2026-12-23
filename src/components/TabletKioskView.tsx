@@ -26,7 +26,11 @@ import {
   type MeetingRecord,
   type ProxyCheckInInfo,
 } from '../types/meeting';
-import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
+import {
+  SignaturePad,
+  useAutoSubmitCountdown,
+  type SignaturePadHandle,
+} from './SignaturePad';
 import { ConfirmDialog } from './ConfirmDialog';
 import { NativeDialog } from './NativeDialog';
 
@@ -91,6 +95,9 @@ export function TabletKioskView({
   const [showExitPasscode, setShowExitPasscode] = useState(false);
   const [exitError, setExitError] = useState<string | null>(null);
   const [hasInk, setHasInk] = useState(false);
+  const [isDrawing, setIsDrawing] = useState(false);
+  const [strokeCount, setStrokeCount] = useState(0);
+  const [autoSubmitPaused, setAutoSubmitPaused] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [justSignedName, setJustSignedName] = useState<string | null>(null);
   const [justSignedOffline, setJustSignedOffline] = useState(false);
@@ -149,6 +156,9 @@ export function TabletKioskView({
   useEffect(() => {
     setIsReSigning(false);
     setHasInk(false);
+    setIsDrawing(false);
+    setStrokeCount(0);
+    setAutoSubmitPaused(false);
     setIsProxyMode(Boolean(selectedAttendee?.proxyName));
     setProxyName(selectedAttendee?.proxyName ?? '');
     setProxyTitle(selectedAttendee?.proxyTitle ?? '');
@@ -233,6 +243,25 @@ export function TabletKioskView({
       setIsSubmitting(false);
     }
   };
+
+  const canAutoSubmit = Boolean(
+    selectedAttendee &&
+      (selectedStatus !== 'checked_in' || isReSigning) &&
+      hasInk &&
+      !isDrawing &&
+      !isSubmitting &&
+      !autoSubmitPaused &&
+      (!isProxyMode || proxyName.trim().length > 0)
+  );
+
+  const autoSubmitSec = useAutoSubmitCountdown({
+    enabled: canAutoSubmit,
+    resetKey: `${selectedId ?? ''}:${strokeCount}:${isProxyMode ? proxyName.trim() : ''}`,
+    seconds: 3,
+    onAutoSubmit: () => {
+      void handleSubmitSignature();
+    },
+  });
 
   const handleWalkInSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -746,10 +775,24 @@ export function TabletKioskView({
                       <SignaturePad
                         ref={signaturePadRef}
                         onStrokeChange={setHasInk}
+                        onDrawingStateChange={(drawing, count) => {
+                          setIsDrawing(drawing);
+                          setStrokeCount(count);
+                          if (count === 0) setAutoSubmitPaused(false);
+                        }}
                         disabled={isSubmitting}
                       />
 
                       <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 pt-4">
+                        {autoSubmitSec !== null && !isSubmitting && (
+                          <button
+                            type="button"
+                            onClick={() => setAutoSubmitPaused(true)}
+                            className="min-h-[46px] rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                          >
+                            取消自動送出
+                          </button>
+                        )}
                         {isReSigning && (
                           <button
                             type="button"
@@ -767,7 +810,7 @@ export function TabletKioskView({
                           type="button"
                           onClick={() => void handleSubmitSignature()}
                           disabled={!hasInk || isSubmitting || (isProxyMode && !proxyName.trim())}
-                          className="inline-flex min-h-[50px] min-w-[200px] items-center justify-center gap-2 rounded-xl bg-[#1e3a5f] px-7 py-3 text-base font-semibold text-white transition-colors hover:bg-[#152a46] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
+                          className="inline-flex min-h-[50px] min-w-[200px] items-center justify-center gap-2 rounded-xl bg-[#1e3a5f] px-7 py-3 text-base font-semibold text-white transition-colors hover:bg-[#152a46] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 tabular-nums"
                         >
                           {isSubmitting ? (
                             <RefreshCw className="h-5 w-5 animate-spin" aria-hidden="true" />
@@ -777,10 +820,10 @@ export function TabletKioskView({
                           {isSubmitting
                             ? '儲存簽名中…'
                             : isReSigning
-                              ? '儲存新簽名'
+                              ? `儲存新簽名${autoSubmitSec !== null ? `（${autoSubmitSec} 秒）` : ''}`
                               : isProxyMode
-                                ? '確認完成代理簽到'
-                                : '確認完成簽到'}
+                                ? `確認完成代理簽到${autoSubmitSec !== null ? `（${autoSubmitSec} 秒）` : ''}`
+                                : `確認完成簽到${autoSubmitSec !== null ? `（${autoSubmitSec} 秒）` : ''}`}
                         </button>
                       </div>
                     </div>

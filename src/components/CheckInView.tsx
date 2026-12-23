@@ -29,7 +29,11 @@ import {
   parseLocalDateTimeMs,
   toLocalDateTimeInput,
 } from '../utils/docStorage';
-import { SignaturePad, type SignaturePadHandle } from './SignaturePad';
+import {
+  SignaturePad,
+  useAutoSubmitCountdown,
+  type SignaturePadHandle,
+} from './SignaturePad';
 import { ConfirmDialog } from './ConfirmDialog';
 import { InfoTip } from './InfoTip';
 
@@ -83,6 +87,9 @@ export function CheckInView({
   });
   const [isSigningMode, setIsSigningMode] = useState(false);
   const [hasInk, setHasInk] = useState(false);
+  const [isDrawing, setIsDrawing] = useState(false);
+  const [strokeCount, setStrokeCount] = useState(0);
+  const [autoSubmitPaused, setAutoSubmitPaused] = useState(false);
 
   // Proxy check-in state
   const [isProxyMode, setIsProxyMode] = useState(false);
@@ -120,6 +127,9 @@ export function CheckInView({
   useEffect(() => {
     setIsSigningMode(false);
     setHasInk(false);
+    setIsDrawing(false);
+    setStrokeCount(0);
+    setAutoSubmitPaused(false);
     setIsProxyMode(Boolean(selectedAttendee?.proxyName));
     setProxyName(selectedAttendee?.proxyName ?? '');
     setProxyTitle(selectedAttendee?.proxyTitle ?? '');
@@ -178,6 +188,9 @@ export function CheckInView({
     onCompleteCheckIn(selectedAttendee.id, dataUrl, proxy);
     setIsSigningMode(false);
     setHasInk(false);
+    setIsDrawing(false);
+    setStrokeCount(0);
+    setAutoSubmitPaused(false);
   };
 
   const handleRequestStatusChange = (targetStatus: 'leave' | 'absent') => {
@@ -212,6 +225,19 @@ export function CheckInView({
   const showPad = Boolean(
     selectedAttendee && (selectedStatus === 'pending' || isSigningMode)
   );
+
+  const autoSubmitSec = useAutoSubmitCountdown({
+    enabled:
+      showPad &&
+      hasInk &&
+      !isDrawing &&
+      !autoSubmitPaused &&
+      !pendingConfirm &&
+      (!isProxyMode || proxyName.trim().length > 0),
+    resetKey: `${selectedId ?? ''}:${strokeCount}:${isProxyMode ? proxyName.trim() : ''}`,
+    seconds: 3,
+    onAutoSubmit: handleConfirmSignature,
+  });
 
   return (
     <div className="space-y-6">
@@ -781,7 +807,15 @@ export function CheckInView({
                     )}
                   </div>
 
-                  <SignaturePad ref={signaturePadRef} onStrokeChange={setHasInk} />
+                  <SignaturePad
+                    ref={signaturePadRef}
+                    onStrokeChange={setHasInk}
+                    onDrawingStateChange={(drawing, count) => {
+                      setIsDrawing(drawing);
+                      setStrokeCount(count);
+                      if (count === 0) setAutoSubmitPaused(false);
+                    }}
+                  />
 
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5">
                     <div className="flex flex-wrap items-center gap-2">
@@ -803,7 +837,16 @@ export function CheckInView({
                       </button>
                     </div>
 
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {autoSubmitSec !== null && (
+                        <button
+                          type="button"
+                          onClick={() => setAutoSubmitPaused(true)}
+                          className="min-h-[40px] rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-100 whitespace-nowrap shrink-0"
+                        >
+                          取消自動送出
+                        </button>
+                      )}
                       {isSigningMode && selectedStatus !== 'pending' && (
                         <button
                           type="button"
@@ -820,7 +863,7 @@ export function CheckInView({
                         type="button"
                         onClick={handleConfirmSignature}
                         disabled={!hasInk || (isProxyMode && !proxyName.trim())}
-                        className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#1e3a5f] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#152a46] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1e3a5f] whitespace-nowrap shrink-0"
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#1e3a5f] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#152a46] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1e3a5f] whitespace-nowrap shrink-0 tabular-nums"
                       >
                         <Check className="h-4 w-4" aria-hidden="true" />
                         {selectedStatus === 'checked_in'
@@ -828,6 +871,7 @@ export function CheckInView({
                           : isProxyMode
                             ? '完成代理報到'
                             : '完成報到'}
+                        {autoSubmitSec !== null ? `（${autoSubmitSec} 秒）` : ''}
                       </button>
                     </div>
                   </div>

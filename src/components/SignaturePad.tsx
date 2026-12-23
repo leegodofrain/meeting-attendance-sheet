@@ -23,7 +23,51 @@ export interface SignaturePadHandle {
 
 interface SignaturePadProps {
   onStrokeChange?: (hasStrokes: boolean) => void;
+  onDrawingStateChange?: (isDrawing: boolean, strokeCount: number) => void;
   disabled?: boolean;
+}
+
+/**
+ * Counts down `seconds` after the user lifts their pen/finger and triggers
+ * `onAutoSubmit` once when the countdown reaches 0. Automatically cancels
+ * whenever the user resumes drawing, clears, pauses, or switches attendee.
+ */
+export function useAutoSubmitCountdown(options: {
+  enabled: boolean;
+  resetKey: string | number;
+  seconds?: number;
+  onAutoSubmit: () => void;
+}): number | null {
+  const { enabled, resetKey, seconds = 3, onAutoSubmit } = options;
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const submitRef = useRef(onAutoSubmit);
+  submitRef.current = onAutoSubmit;
+
+  useEffect(() => {
+    if (!enabled) {
+      setSecondsLeft(null);
+      return;
+    }
+
+    setSecondsLeft(seconds);
+    let remaining = seconds;
+    const interval = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        window.clearInterval(interval);
+        setSecondsLeft(null);
+        submitRef.current();
+      } else {
+        setSecondsLeft(remaining);
+      }
+    }, 1000);
+
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [enabled, resetKey, seconds]);
+
+  return secondsLeft;
 }
 
 const INK_COLORS = [
@@ -38,7 +82,7 @@ const PEN_WIDTHS = [
 ];
 
 export const SignaturePad = forwardRef<SignaturePadHandle, SignaturePadProps>(
-  function SignaturePad({ onStrokeChange, disabled = false }, ref) {
+  function SignaturePad({ onStrokeChange, onDrawingStateChange, disabled = false }, ref) {
     const containerRef = useRef<HTMLDivElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const strokesRef = useRef<Stroke[]>([]);
@@ -157,8 +201,9 @@ export const SignaturePad = forwardRef<SignaturePadHandle, SignaturePadProps>(
       isDrawingRef.current = false;
       setStrokeCount(0);
       onStrokeChange?.(false);
+      onDrawingStateChange?.(false, 0);
       redrawAll();
-    }, [onStrokeChange, redrawAll]);
+    }, [onDrawingStateChange, onStrokeChange, redrawAll]);
 
     const undo = useCallback(() => {
       if (strokesRef.current.length === 0) return;
@@ -166,8 +211,9 @@ export const SignaturePad = forwardRef<SignaturePadHandle, SignaturePadProps>(
       const nextCount = strokesRef.current.length;
       setStrokeCount(nextCount);
       onStrokeChange?.(nextCount > 0);
+      onDrawingStateChange?.(false, nextCount);
       redrawAll();
-    }, [onStrokeChange, redrawAll]);
+    }, [onDrawingStateChange, onStrokeChange, redrawAll]);
 
     const exportPngDataUrl = useCallback((): string | null => {
       if (strokesRef.current.length === 0) return null;
@@ -284,6 +330,7 @@ export const SignaturePad = forwardRef<SignaturePadHandle, SignaturePadProps>(
       if (!pt) return;
 
       isDrawingRef.current = true;
+      onDrawingStateChange?.(true, strokesRef.current.length);
       activeStrokeRef.current = {
         points: [pt],
         color: pen.color,
@@ -315,6 +362,7 @@ export const SignaturePad = forwardRef<SignaturePadHandle, SignaturePadProps>(
       const nextCount = strokesRef.current.length;
       setStrokeCount(nextCount);
       onStrokeChange?.(nextCount > 0);
+      onDrawingStateChange?.(false, nextCount);
       redrawAll();
     };
 
