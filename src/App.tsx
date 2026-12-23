@@ -562,7 +562,7 @@ export default function App() {
   );
 
   const applyRemoteMeetings = useCallback(
-    (remote: MeetingRecord[]) => {
+    (remote: MeetingRecord[], nextTenant?: TenantInfo | null) => {
       if (remote.length > 0) {
         const merged = overlayPendingQueueOnMeetings(remote, pendingQueueRef.current);
         setMeetings(merged);
@@ -581,14 +581,26 @@ export default function App() {
           return (firstActive ?? merged[0]).id;
         });
       } else {
-        // Remote SharePoint Lists are currently empty; keep existing local draft instead of wiping the form every poll
+        // Remote SharePoint Lists returned 0 meetings for this tenant:
+        // Clear any stale cached snapshot from a previous tenant so cross-unit meetings never leak on shared browsers.
+        void saveCloudMeetingsSnapshot([]);
+        const targetDept =
+          nextTenant?.role === 'department' && nextTenant.department
+            ? nextTenant.department
+            : undefined;
         setMeetings((prev) => {
-          if (prev.length > 0 && prev[0].id !== 'mtg-demo-2026') {
+          const isSameTenantUnsavedDraft =
+            prev.length === 1 &&
+            !prev[0].spItemId &&
+            prev[0].id !== 'mtg-demo-2026' &&
+            (!targetDept || prev[0].department === targetDept);
+          if (isSameTenantUnsavedDraft) {
             return prev;
           }
           const now = formatNowTimestamp();
           const blank: MeetingRecord = {
             id: generateId('mtg'),
+            department: targetDept,
             info: {
               title: '新會議',
               date: todayIsoDate(),
@@ -764,7 +776,7 @@ export default function App() {
         if (silent && writeEpochRef.current !== epochAtStart) {
           return;
         }
-        applyRemoteMeetings(remote);
+        applyRemoteMeetings(remote, tenant);
         if (!silent) {
           notify('已完成 SharePoint 雲端同步');
         }
@@ -1786,7 +1798,7 @@ export default function App() {
       if (latestTenant) {
         setTenantInfo(latestTenant);
       }
-      applyRemoteMeetings(remoteMeetings);
+      applyRemoteMeetings(remoteMeetings, latestTenant);
       setShowPasscodeModal(false);
       setPasscodeModalError(null);
       setOpenCloudAdvanced(false);
