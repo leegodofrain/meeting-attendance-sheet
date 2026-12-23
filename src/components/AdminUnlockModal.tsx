@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { Eye, EyeOff, Lock, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import type { CloudSyncConfig, MeetingRecord } from '../types/meeting';
 import {
+  CloudAuthError,
   DEFAULT_ADMIN_PASSCODE,
   fetchCloudState,
   hasDedicatedAdminPasscode,
@@ -61,17 +62,19 @@ export function AdminUnlockModal({
       return;
     }
 
-    // 2. Cloud already connected: verify against active company passcode
+    // 2. Cloud already connected: fast-path if matching active passcode; otherwise verify live to allow switching to super_admin or another department
     if (cloudConfig.enabled && cloudConfig.passcode.trim()) {
-      if (input !== cloudConfig.passcode.trim()) {
+      if (input === cloudConfig.passcode.trim()) {
+        onUnlocked();
+        return;
+      }
+      if (!flowUrlsReady) {
         setError('公司通行碼不正確，無法進入管理模式。');
         return;
       }
-      onUnlocked();
-      return;
     }
 
-    // 3. Not yet connected to cloud, but Flow URLs exist: verify live against SharePoint Read Flow
+    // 3. Verify live against SharePoint Read Flow (initial connect OR switching to another unit / super_admin passcode)
     if (flowUrlsReady) {
       setIsVerifying(true);
       setError(null);
@@ -84,7 +87,11 @@ export function AdminUnlockModal({
         const remoteMeetings = await fetchCloudState(nextConfig);
         onUnlocked({ config: nextConfig, remoteMeetings });
       } catch (err) {
-        setError(err instanceof Error ? err.message : '通行碼驗證失敗，請確認是否正確。');
+        if (err instanceof CloudAuthError) {
+          setError('通行碼不正確，無法進入管理模式。');
+        } else {
+          setError(err instanceof Error ? err.message : '通行碼驗證失敗，請確認是否正確。');
+        }
       } finally {
         setIsVerifying(false);
       }
