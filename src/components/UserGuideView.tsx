@@ -3,6 +3,7 @@ import {
   Archive,
   ArrowRight,
   BookOpen,
+  Building2,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -101,6 +102,11 @@ const FAQ_LIST: FaqItem[] = [
     tag: '簽名更正',
     q: '如果不小心簽錯格或筆跡寫壞了，可以修改嗎？',
     a: '書寫過程中可隨時按簽名板下方的「復原一筆」或「清除重簽」。送出後若需更正，點選該姓名後按「重新簽名」（需二次確認防誤蓋）即可重簽；若簽錯別人的格子，請由現場工作人員於管理端點「取消報到」即可將狀態重設為待報到。',
+  },
+  {
+    tag: '多單位隔離',
+    q: '分享給公司其他單位使用時，會不會看到彼此的會議或不小心改到別單位的簽到資料？',
+    a: '不會！系統採用雲端後端分艙隔離設計，各單位持有各自的「單位專屬通行碼」。一般單位登入時，雲端只會回傳該單位自己的會議、名單與文件，完全看不到也改不到其他單位資料；唯有「總管理員」能跨單位檢視、篩選與管理全部會議，且系統會自動禁止將總管理員通行碼嵌入 QR Code，防止密碼外流。',
   },
   {
     tag: 'Excel 匯入',
@@ -1038,6 +1044,110 @@ export function UserGuideView({
               </div>
               <p className="mt-2 text-xs leading-relaxed text-slate-600">
                 已結束的會議可在「<strong>後臺管理</strong>」點選「<strong>封存</strong>」，讓日常下拉選單保持清爽、歷史紀錄永久留存；並可依期間篩選後一鍵匯出「全系統會議紀錄總表 Excel」。
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Multi-Department Sharing & Onboarding Guide */}
+      {showSection(['organizer']) && (
+        <section className="print-avoid-break rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4">
+            <div className="flex items-start gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#1e3a5f] text-white">
+                <Building2 className="h-4.5 w-4.5" aria-hidden="true" />
+              </span>
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  跨單位分享與開通新單位指南（多單位資料隔離）
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  免改程式、免重建系統！總管理員只需在 SharePoint 新增一筆資料，即可開通新單位並確保各單位簽到資料互不干擾
+                </p>
+              </div>
+            </div>
+            <span className="rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-[11px] font-semibold text-amber-900">
+              總管理員專用操作
+            </span>
+          </div>
+
+          {/* 3-Step Onboarding Cards */}
+          <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#1e3a5f] font-mono text-xs font-bold text-white">
+                1
+              </span>
+              <h3 className="mt-2.5 text-sm font-bold text-slate-900">
+                開啟 SharePoint「Departments」清單
+              </h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                前往承辦單位的 SharePoint 網站內容，打開名為{' '}
+                <code className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono text-[11px] text-slate-800">
+                  Departments
+                </code>{' '}
+                的清單，點擊左上角「<strong>＋ 新增</strong>」。
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#1e3a5f] font-mono text-xs font-bold text-white">
+                2
+              </span>
+              <h3 className="mt-2.5 text-sm font-bold text-slate-900">
+                填寫 4 個欄位即可開通
+              </h3>
+              <ul className="mt-1.5 space-y-1 text-xs leading-relaxed text-slate-600">
+                <li>
+                  • <strong>標題（Title）</strong>：單位名稱（如 <code className="font-mono">人資室</code>）
+                </li>
+                <li>
+                  • <strong>Passcode</strong>：自訂該單位專屬通行碼
+                </li>
+                <li>
+                  • <strong>Role</strong>：填{' '}
+                  <code className="rounded bg-slate-200/80 px-1 font-mono text-[11px]">department</code>
+                </li>
+                <li>
+                  • <strong>IsActive</strong>：填{' '}
+                  <code className="rounded bg-slate-200/80 px-1 font-mono text-[11px]">true</code>（停用改{' '}
+                  <code className="font-mono">false</code>）
+                </li>
+              </ul>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#1e3a5f] font-mono text-xs font-bold text-white">
+                3
+              </span>
+              <h3 className="mt-2.5 text-sm font-bold text-slate-900">
+                交付系統網址與單位通行碼
+              </h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                將本系統網址與該單位專屬通行碼提供給對方承辦人。對方登入後，雲端後端<strong>只會載入該單位的會議、名單與文件</strong>，完全看不到也改不到其他單位資料。
+              </p>
+            </div>
+          </div>
+
+          {/* Role & Security Highlights */}
+          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="rounded-xl border border-[#1e3a5f]/20 bg-[#1e3a5f]/[0.03] p-4 text-xs leading-relaxed text-slate-700">
+              <div className="flex items-center gap-1.5 font-bold text-[#1e3a5f]">
+                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                一般單位與現場防誤觸保護
+              </div>
+              <p className="mt-1.5">
+                一般單位登入後僅存取所屬單位紀錄；在現場未解鎖「管理模式」前，系統會自動<strong>鎖定顯示目前單場會議並隱藏切換下拉選單</strong>，避免現場人員或路過同仁誤切查看其他會議名單。
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-xs leading-relaxed text-amber-950">
+              <div className="flex items-center gap-1.5 font-bold text-amber-900">
+                <ShieldCheck className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
+                總管理員權限與 QR Code 安全提醒
+              </div>
+              <p className="mt-1.5 text-amber-900">
+                總管理員可跨單位篩選、管理所有會議並指定會議所屬單位。為防總管理員密碼外流，以總管理員身分開啟「會議 QR Code」時<strong>不會自動嵌入通行碼</strong>；要讓同仁掃碼免輸密碼，請改用該單位通行碼登入後再產生 QR Code。
               </p>
             </div>
           </div>
