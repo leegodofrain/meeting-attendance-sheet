@@ -93,7 +93,7 @@ flowchart LR
 | --- | --- |
 | `src/App.tsx` | 應用程式核心狀態容器、URL Hash 與 `sessionStorage` 啟動模式判定、多會議 CRUD、防抖／輪詢雲端同步、三種檢視模式切換、`CloudAuthError` 統一處理與 Toast 通知。 |
 | `src/types/meeting.ts` | 全域型別定義（`MeetingInfo`, `Attendee`, `MeetingRecord`, `CloudSyncConfig`, `AttendanceStats`, `UnitAttendanceStat`, `WorkspaceTab`, `AppViewMode`, `CheckInFilter`, `PenSettings`）與 `getAttendeeStatus()`。 |
-| `src/utils/cloudSync.ts` | 預設讀寫 URL 常數（`DEFAULT_READ_FLOW_URL` / `DEFAULT_WRITE_FLOW_URL`）、`CloudAuthError`、`CloudNetworkError`、`isRetryableCloudError`、15 秒逾時 `fetchWithTimeout`、SharePoint 讀寫 API 封裝、欄位正規化與 `#connect=` / `#checkin=` / `#kiosk=` 編解碼工具。 |
+| `src/utils/cloudSync.ts` | 預設讀寫 URL 常數（`DEFAULT_READ_FLOW_URL` / `DEFAULT_WRITE_FLOW_URL`）、`CloudAuthError`、`CloudNetworkError`、`isRetryableCloudError`、逾時保護 `fetchWithTimeout`（讀取 25 秒、寫入 15 秒、文件 30 秒）、SharePoint 讀寫 API 封裝、欄位正規化與 `#connect=` / `#checkin=` / `#kiosk=` 編解碼工具。 |
 | `src/utils/offlineQueue.ts` | 本機 `IndexedDB`（`huiqiantong_offline_db`）離線暫存佇列與最新雲端會議名單快取引擎（`pending_attendees` 以 `meetingCode::attendeeId` 自動去重、`cloud_snapshot` 斷網重整快取、`overlayPendingQueueOnMeetings` 防覆蓋疊加器）。 |
 | `src/utils/excelUtils.ts` | 以 `ExcelJS` 與 RFC 4180 解析 `.xlsx` / `.csv`（10 MB 上限與禁用舊版 `.xls`）、批次文字貼上解析、匯入範本下載、匯出防公式注入（`sanitizeExcelCell`）之雙工作表歸檔 `.xlsx` 與全系統總表。 |
 | `src/utils/pdfUtils.ts` | 241 DPI 離屏 Canvas A4 排版引擎，負責封面表頭、續頁表頭、手寫簽名影像等比嵌入、頁碼頁尾與 `jsPDF` 打包下載。 |
@@ -332,7 +332,7 @@ flowchart TD
    - 保留「暫以本機模式使用」按鈕供離線或試用。
    - 若後續任何讀取／寫入請求回傳 HTTP `401` 或 `403`，拋出 `CloudAuthError`，自動暫停輪詢並重新彈出視窗顯示錯誤訊息要求重新驗證。
 3. **精簡版「雲端連線」設定頁**：
-   - 主表單僅保留 2 個欄位：「1. 公司內部通行碼（含顯示／隱藏切換）」與「2. 多台平板自動同步頻率（每 4 秒／每 5 秒預設／每 8 秒／每 15 秒／僅手動）」。
+   - 主表單僅保留 2 個欄位：「1. 公司內部通行碼（含顯示／隱藏切換）」與「2. 多台平板自動同步頻率（每 10 秒預設／每 15 秒／每 30 秒／每 60 秒／僅手動）」。舊裝置若曾存過小於 10 秒的間隔會自動升級為 10 秒。
    - 提供預設收合的「**進階設定：檢視／覆寫流程 HTTP URL**」區塊，即時顯示目前端點狀態徽章（`使用系統預設常數`／`已使用自訂覆寫網址`／`尚未配置預設常數`）與「還原預設常數」按鈕。
    - 提供「複製平板快速連線網址（`#connect=`）」與「切回本機模式」功能。
    - 內建 4 分頁互動式建置指南（SharePoint 清單欄位表、讀取流程步驟與一鍵複製 JSON Schema、寫入流程 5 個 Switch Case 與 Schema、GitHub Pages Secrets 部署教學）。
@@ -340,7 +340,7 @@ flowchart TD
    - **分頁感知暫停**：當使用者位於「會議與名單設定（`setup`）」或「雲端連線（`cloud`）」編輯分頁時，自動暫停背景輪詢並於工具列提示「編輯中已暫停自動刷新」（仍可手動點「立即同步」）。
    - **寫入鎖與冷卻期**：凡有任何雲端寫入進行中（`inFlightWritesRef > 0`）、防抖計時器待執行或寫入完成後 2.5 秒冷卻期內，自動略過背景輪詢。
    - **版本序號（`writeEpochRef`）過期丟棄**：若背景輪詢已發出但在回應前使用者有新增或編輯操作，系統自動丟棄該次過期回應，徹底避免新會議或輸入內容被覆蓋洗掉。
-   - **可見度偵測**：定時輪詢僅在 `document.visibilityState === 'visible'` 且無進行中請求時觸發。
+   - **可見度偵測與流量節流防限速（Throttling Protection）**：定時輪詢僅在 `document.visibilityState === 'visible'` 且無進行中請求時觸發；**手機自助簽到模式（`self_checkin`）僅於開啟網頁／重新掃碼（`hashchange`）與手動點「更新」時拉取名單，不進行背景輪詢**；電腦與公用平板預設每 **10 秒**同步一次，若遇雲端逾時或 HTTP `429` / `5xx` 則自動啟動指數退避（10s → 20s → 40s → 80s → 最長 120s），成功後立即恢復正常頻率。手機掃碼若初始載入逾時，會明確顯示「雲端暫時忙碌或連線逾時」與重試按鈕。
 5. **斷網離線暫存與自動補傳（Offline Queue & Snapshot Cache，涵蓋全三端）**：
    - **全端共用保護**：管理櫃檯（`CheckInView` / `MeetingSwitcherBar`）、公用平板（`TabletKioskView`）與手機掃碼（`SelfCheckInView`）共用 `pushAttendeeToCloud` 寫入管線。凡遇到離線（`navigator.onLine === false`）、連線失敗、15 秒逾時或暫時性伺服器錯誤（HTTP `429` / `5xx`），自動將該筆簽到／補登／代理／狀態異動寫入 IndexedDB（`huiqiantong_offline_db` 的 `pending_attendees`），以 `${meetingCode}::${attendee.id}` 為鍵自動去重（例如現場補登後緊接著手寫簽名或離線重簽，只保留最新完整紀錄）。
    - **通行碼過期不掉單**：若寫入瞬間遇 HTTP `401/403`（`CloudAuthError`），亦會先將該筆簽到暫存於 IndexedDB 再彈出通行碼視窗，重新驗證成功後立即自動補傳。
@@ -548,7 +548,7 @@ export interface CloudSyncConfig {
 ### 8.2 效能與擴充容量
 - **程式碼拆分（Code-Splitting）**：採 `React.lazy()` 與動態 `import()` 拆分各分頁視圖、彈窗及重型套件（`jsPDF`、`xlsx`、`pdfjs-dist`、`qrcode`），主初始腳本控制在約 `280 KB`（gzip `~88 KB`，較合併前縮減逾 84%），確保手機掃碼快速開啟。
 - **簽名圖容量控制**：透過自動裁切與寬度上限 `480px`，確保每筆簽名 PNG Data URL 低於 `20KB`，滿足 SharePoint 單欄 `64KB` 上限且加速多機輪詢傳輸。
-- **流量節制**：文字連續編輯採 `700ms` Debounce；定時輪詢偵測 `document.visibilityState === 'visible'` 且具請求重入鎖（`isSyncingRef`）。
+- **流量節制**：文字連續編輯採 `700ms` Debounce；手機自助簽到取消背景輪詢改為按需更新；電腦與平板定時輪詢預設 10 秒、偵測 `document.visibilityState === 'visible'`、具請求重入鎖（`isSyncingRef`）與失敗指數退避保護（最長 120 秒）。
 - **大名單支援**：建置指南明確建議 SharePoint `Get items` 開啟分頁上限 `5000` 筆，可同時承載數十場會議與數千筆報到紀錄。
 
 ### 8.3 響應式、觸控與無障礙設計

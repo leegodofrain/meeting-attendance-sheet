@@ -381,6 +381,7 @@ export default function App() {
   const [isHeaderExporting, setIsHeaderExporting] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [lastCloudPullError, setLastCloudPullError] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine
   );
@@ -397,6 +398,7 @@ export default function App() {
   const inFlightWritesRef = useRef(0);
   const writeEpochRef = useRef(0);
   const syncPausedUntilRef = useRef(0);
+  const consecutivePullFailuresRef = useRef(0);
   const pendingQueueRef = useRef<PendingAttendeeSyncItem[]>([]);
   const isFlushingRef = useRef(false);
   const hasCompletedInitialPullRef = useRef(!initialLaunch.cloudConfig.enabled);
@@ -741,8 +743,14 @@ export default function App() {
       const epochAtStart = writeEpochRef.current;
       isSyncingRef.current = true;
       setIsSyncing(true);
+      if (!silent) {
+        consecutivePullFailuresRef.current = 0;
+        setLastCloudPullError(null);
+      }
       try {
         const remote = await fetchCloudState(cfg);
+        consecutivePullFailuresRef.current = 0;
+        setLastCloudPullError(null);
         // Discard stale background snapshot if the user created/edited data while the poll was in-flight
         if (silent && writeEpochRef.current !== epochAtStart) {
           return;
@@ -753,9 +761,16 @@ export default function App() {
         }
       } catch (err) {
         if (err instanceof CloudAuthError) {
+          consecutivePullFailuresRef.current = 0;
+          setLastCloudPullError(null);
           handleCloudAuthFailure(err);
-        } else if (!silent) {
-          notify(err instanceof Error ? err.message : '雲端同步失敗', 'error');
+        } else {
+          consecutivePullFailuresRef.current = Math.min(consecutivePullFailuresRef.current + 1, 5);
+          const message = err instanceof Error ? err.message : '雲端同步失敗';
+          setLastCloudPullError(message);
+          if (!silent) {
+            notify(message, 'error');
+          }
         }
       } finally {
         isSyncingRef.current = false;
@@ -802,25 +817,83 @@ export default function App() {
   }, [cloudConfig, isOnline, pendingQueue.length, flushOfflineQueue]);
 
   // Auto-sync on mount and at configured interval when Cloud Mode is enabled (paused during editing tabs)
+  // Self-check-in mobile clients only fetch on mount / manual refresh to prevent Power Automate throttling.
+  // Admin & tablet kiosk clients use exponential backoff whenever cloud requests fail or time out.
   useEffect(() => {
     if (!cloudConfig.enabled) return;
     if (isEditingTabPaused) return;
 
-    if (skipNextImmediatePullRef.current) {
-      skipNextImmediatePullRef.current = false;
-    } else {
-      void pullFromCloud(cloudConfig, true);
-    }
+    let cancelled = false;
+    let timerId: number | null = null;
 
-    if (cloudConfig.pollIntervalSec <= 0) return;
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void pullFromCloud(cloudConfig, true);
+    const scheduleNext = () => {
+      if (cancelled) return;
+      if (viewMode === 'self_checkin' || cloudConfig.pollIntervalSec <= 0) return;
+
+      const baseMs = Math.max(10, cloudConfig.pollIntervalSec) * 1000;
+      const failures = consecutivePullFailuresRef.current;
+      const delayMs =
+        failures > 0 ? Math.min(120_000, baseMs * Math.pow(2, failures)) : baseMs;
+
+      timerId = window.setTimeout(() => {
+        void (async () => {
+          if (document.visibilityState === 'visible') {
+            await pullFromCloud(cloudConfig, true);
+          }
+          scheduleNext();
+        })();
+      }, delayMs);
+    };
+
+    void (async () => {
+      if (skipNextImmediatePullRef.current) {
+        skipNextImmediatePullRef.current = false;
+      } else {
+        await pullFromCloud(cloudConfig, true);
       }
-    }, cloudConfig.pollIntervalSec * 1000);
+      scheduleNext();
+    })();
 
-    return () => window.clearInterval(interval);
-  }, [cloudConfig, isEditingTabPaused, pullFromCloud]);
+    return () => {
+      cancelled = true;
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, [cloudConfig, isEditingTabPaused, pullFromCloud, viewMode]);
+
+  // Support re-scanning a QR code (#checkin=... / #kiosk=...) in an already-open browser tab
+  useEffect(() => {
+    const handleHashChange = () => {
+      const shareHash = parseMeetingShareHash(window.location.hash);
+      if (!shareHash) return;
+
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+      saveSessionMode(shareHash.mode, shareHash.meetingId);
+      setViewMode(shareHash.mode);
+      setLockedMeetingId(shareHash.meetingId);
+      setActiveMeetingId(shareHash.meetingId);
+      setLastCloudPullError(null);
+
+      if (shareHash.cloudConfig) {
+        setCloudConfig((prev) => {
+          const merged = normalizeCloudConfigForSave({
+            ...prev,
+            ...shareHash.cloudConfig,
+            readUrl: prev.readUrl,
+            writeUrl: prev.writeUrl,
+            passcode: shareHash.cloudConfig?.passcode || prev.passcode,
+            enabled: Boolean(shareHash.cloudConfig?.passcode || prev.passcode),
+          });
+          saveSessionCloudConfig(merged);
+          return merged;
+        });
+      }
+    };
+
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
 
   const mutateMeetingById = useCallback(
     (meetingId: string, updater: (current: MeetingRecord) => MeetingRecord) => {
@@ -1857,6 +1930,7 @@ export default function App() {
             isFlushingQueue={isFlushingQueue}
             isSyncing={isSyncing}
             isInitialLoading={isInitialCloudLoading}
+            initialLoadError={lastCloudPullError}
             lastSyncedAt={lastSyncedAt}
             onCompleteCheckIn={(attendeeId, signatureDataUrl, proxy) =>
               handleCompleteCheckInForMeeting(lockedMeeting, attendeeId, signatureDataUrl, proxy)

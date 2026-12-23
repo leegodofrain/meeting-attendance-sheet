@@ -48,7 +48,7 @@ export const DEFAULT_CLOUD_CONFIG: CloudSyncConfig = {
   readUrl: '',
   writeUrl: '',
   passcode: '',
-  pollIntervalSec: 5,
+  pollIntervalSec: 10,
 };
 
 export class CloudAuthError extends Error {
@@ -298,11 +298,15 @@ function unwrapArray(input: unknown): RawRecord[] {
 export function normalizeCloudConfigForSave(config: CloudSyncConfig): CloudSyncConfig {
   const trimmedRead = config.readUrl.trim();
   const trimmedWrite = config.writeUrl.trim();
+  const rawPoll = typeof config.pollIntervalSec === 'number' ? config.pollIntervalSec : 10;
+  // Enforce a safe minimum polling interval (>=10s) unless manual-only (0) to prevent Power Automate throttling
+  const safePollIntervalSec = rawPoll <= 0 ? 0 : Math.max(10, rawPoll);
   return {
     ...config,
     readUrl: trimmedRead === DEFAULT_READ_FLOW_URL ? '' : trimmedRead,
     writeUrl: trimmedWrite === DEFAULT_WRITE_FLOW_URL ? '' : trimmedWrite,
     passcode: config.passcode.trim(),
+    pollIntervalSec: safePollIntervalSec,
   };
 }
 
@@ -310,7 +314,10 @@ export function normalizeCloudConfigForSave(config: CloudSyncConfig): CloudSyncC
  * Fetches all meetings and attendees from the Power Automate Read Flow.
  * Directly supports raw SharePoint "Get items" outputs without extra mapping in Power Automate.
  */
-export async function fetchCloudState(config: CloudSyncConfig): Promise<MeetingRecord[]> {
+export async function fetchCloudState(
+  config: CloudSyncConfig,
+  timeoutMs = 25000
+): Promise<MeetingRecord[]> {
   const readUrl = getEffectiveReadUrl(config);
   if (!readUrl) {
     throw new Error('尚未設定「讀取流程網址 (DEFAULT_READ_FLOW_URL / VITE_READ_FLOW_URL)」');
@@ -322,13 +329,17 @@ export async function fetchCloudState(config: CloudSyncConfig): Promise<MeetingR
     throw new CloudAuthError('請輸入「公司通行碼」以驗證身分。');
   }
 
-  const res = await fetchWithTimeout(readUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      passcode,
-    }),
-  });
+  const res = await fetchWithTimeout(
+    readUrl,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        passcode,
+      }),
+    },
+    timeoutMs
+  );
 
   if (res.status === 401 || res.status === 403) {
     throw new CloudAuthError('公司通行碼驗證失敗（HTTP 401/403），請確認通行碼是否正確。');
@@ -886,7 +897,12 @@ export function parseQuickConnectHash(hash: string): CloudSyncConfig | null {
       readUrl: '',
       writeUrl: '',
       passcode,
-      pollIntervalSec: typeof parsed.i === 'number' && parsed.i >= 3 ? parsed.i : 5,
+      pollIntervalSec:
+        typeof parsed.i === 'number' && parsed.i === 0
+          ? 0
+          : typeof parsed.i === 'number' && parsed.i >= 10
+            ? parsed.i
+            : 10,
     });
   } catch {
     return null;
@@ -924,7 +940,7 @@ export function buildMeetingShareUrl(
   if (includePasscode && normalized.passcode) {
     compact.p = normalized.passcode;
   }
-  if (mode === 'tablet_kiosk' && normalized.pollIntervalSec >= 3) {
+  if (mode === 'tablet_kiosk' && normalized.pollIntervalSec >= 10) {
     compact.i = normalized.pollIntervalSec;
   }
 
@@ -964,12 +980,15 @@ export function parseMeetingShareHash(hash: string): MeetingShareHashPayload | n
           readUrl: '',
           writeUrl: '',
           passcode,
+          // Mobile self-check-in loads on open and refreshes on demand (no background polling) to avoid Power Automate throttling
           pollIntervalSec:
-            typeof parsed.i === 'number' && parsed.i >= 3
-              ? parsed.i
-              : mode === 'tablet_kiosk'
-                ? 5
-                : 10,
+            mode === 'self_checkin'
+              ? 0
+              : typeof parsed.i === 'number' && parsed.i === 0
+                ? 0
+                : typeof parsed.i === 'number' && parsed.i >= 10
+                  ? parsed.i
+                  : 10,
         })
       : null;
 

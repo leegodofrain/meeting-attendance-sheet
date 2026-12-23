@@ -61,6 +61,7 @@ interface SelfCheckInViewProps {
   isFlushingQueue: boolean;
   isSyncing: boolean;
   isInitialLoading: boolean;
+  initialLoadError?: string | null;
   lastSyncedAt: string | null;
   onCompleteCheckIn: (
     attendeeId: string,
@@ -99,6 +100,7 @@ export function SelfCheckInView({
   isFlushingQueue,
   isSyncing,
   isInitialLoading,
+  initialLoadError,
   lastSyncedAt,
   onCompleteCheckIn,
   onAddWalkIn,
@@ -481,12 +483,24 @@ export function SelfCheckInView({
             <p className="mt-1 text-xs text-slate-500">請稍候片刻</p>
           </div>
         ) : !meeting ? (
-          /* Meeting Not Found State */
+          /* Meeting Not Found or Cloud Busy State */
           <div className="rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center shadow-xs">
-            <p className="text-base font-bold text-slate-900">找不到對應的會議資料</p>
+            <p className="text-base font-bold text-slate-900">
+              {initialLoadError ? '雲端暫時忙碌或連線逾時' : '找不到對應的會議資料'}
+            </p>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
-              會議代碼（<code className="font-mono">{targetMeetingId}</code>）尚未同步至雲端或已移除。
-              請確認網路連線後重新整理，或洽現場報到工作人員。
+              {initialLoadError ? (
+                <>
+                  目前較多同仁同時掃碼或網路暫時不穩，尚未成功取得名單。
+                  <br />
+                  請稍候幾秒後點擊下方「重新載入名單」，或洽現場報到工作人員。
+                </>
+              ) : (
+                <>
+                  會議代碼（<code className="font-mono">{targetMeetingId}</code>）尚未同步至雲端或已移除。
+                  請確認網路連線後重新整理，或洽現場報到工作人員。
+                </>
+              )}
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               {cloudEnabled ? (
@@ -497,7 +511,7 @@ export function SelfCheckInView({
                   className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-[#1e3a5f] px-4 py-2 text-xs font-semibold text-white hover:bg-[#152a46] disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                  重新載入名單
+                  {isSyncing ? '重新載入中…' : '重新載入名單'}
                 </button>
               ) : (
                 <button

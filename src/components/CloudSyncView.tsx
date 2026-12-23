@@ -306,10 +306,10 @@ export function CloudSyncView({
                 }
                 className="mt-1.5 min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-[#1e3a5f] focus:outline-none"
               >
-                <option value={4}>每 4 秒自動同步（現場高頻簽到推薦）</option>
-                <option value={5}>每 5 秒自動同步（系統預設）</option>
-                <option value={8}>每 8 秒自動同步（一般會議推薦）</option>
-                <option value={15}>每 15 秒自動同步（省電模式）</option>
+                <option value={10}>每 10 秒自動同步（系統預設，建議現場使用）</option>
+                <option value={15}>每 15 秒自動同步（一般會議省流模式）</option>
+                <option value={30}>每 30 秒自動同步（長時會議省電模式）</option>
+                <option value={60}>每 60 秒自動同步（超省流模式）</option>
                 <option value={0}>僅於操作後與手動按鈕同步</option>
               </select>
             </div>
